@@ -5,14 +5,31 @@
 
 'use strict';
 
+const { spawn } = require('child_process');
 const Gui = require('./gui');
 const { AVAILABLE_LANGUAGES } = require('./core/translation-service');
+
+const INTERFACE_LANGUAGES = AVAILABLE_LANGUAGES.filter(lang => lang !== 'auto');
+const CONTEXT_MAX_MESSAGES_UNLIMITED = -1;
+const CONTEXT_MAX_MESSAGES_LIMIT = 100;
 
 function receiveChannelEffect(labelKey) {
   return (value, mod, utils) => {
     const statusKey = value ? 'receiveChannelOn' : 'receiveChannelOff';
     mod.command.message(utils.t('receiveChannelStatus', utils.t(labelKey), utils.t(statusKey)));
   };
+}
+
+function parseContextMaxMessages(value) {
+  const text = String(value).trim().toLowerCase();
+  if (['off', 'false', 'disabled', 'disable', 'none', '关闭', '關閉'].includes(text)) return 0;
+  if (['unlimited', 'infinite', 'infinity', 'all', '无限', '不限'].includes(text)) return CONTEXT_MAX_MESSAGES_UNLIMITED;
+  return parseInt(value, 10);
+}
+
+function formatContextMaxMessages(value, utils) {
+  if (value === CONTEXT_MAX_MESSAGES_UNLIMITED) return utils.t('contextUnlimited');
+  return value === 0 ? utils.t('thinkingMode_off') : value;
 }
 
 /**
@@ -22,7 +39,7 @@ const SETTINGS_SCHEMA = {
   // Basic configuration
   'enabled': {
     type: 'boolean',
-    default: false,
+    default: true,
     description: 'Module enabled status',
     applyEffect: (value, mod, utils) => mod.command.message(utils.t(value ? 'moduleEnabled' : 'moduleDisabled'))
   },
@@ -48,7 +65,7 @@ const SETTINGS_SCHEMA = {
   },
   'sendMode': {
     type: 'boolean',
-    default: false,
+    default: true,
     description: 'Send mode',
     applyEffect: (value, mod, utils) => mod.command.message(utils.t('sendModeStatus', value ? utils.t('sendModeEnabled', mod.settings.sendLang) : utils.t('sendModeDisabled')))
   },
@@ -113,24 +130,25 @@ const SETTINGS_SCHEMA = {
     type: 'string',
     default: 'en',
     description: 'Interface language',
-    validate: (value) => AVAILABLE_LANGUAGES.includes(value),
+    validate: (value) => INTERFACE_LANGUAGES.includes(value),
     validateMessage: (value, utils) => utils.t('invalidLanguage', value),
     applyEffect: async (value, mod, utils) => {
       const success = await utils.translator.setInterfaceLanguage(value);
       if (success) {
         mod.command.message(utils.translator.getI18n().t('interfaceLanguageChanged', value));
+      } else {
+        mod.command.message(utils.t('translationFailed'));
       }
+      return success;
     }
   },
 
   // Cache configuration
   'useCache': {
     type: 'boolean',
-    default: false,
+    default: true,
     description: 'Enable cache',
-    path: 'cache.enabled',
     applyEffect: (value, mod, utils) => {
-      mod.settings.useCache = value;
       utils.translator.setCacheEnabled(value);
       mod.command.message(utils.t('cacheEnabled', value ? utils.t('enabled') : utils.t('disabled')));
     }
@@ -187,6 +205,77 @@ const SETTINGS_SCHEMA = {
       utils.translator.updateCacheConfig({ cleanupPercentage: value });
       mod.command.message(utils.t('cleanupPercentageSet', value));
     }
+  },
+
+  // Thinking configuration
+  'thinkingReceiveMode': {
+    type: 'string',
+    default: 'off',
+    description: 'Receive thinking mode',
+    path: 'thinking.receiveMode',
+    processInput: (value) => String(value || '').trim().toLowerCase(),
+    validate: (value) => ['off', 'default'].includes(value),
+    validateMessage: (value, utils) => utils.t('thinkingModeInvalid'),
+    applyEffect: (value, mod, utils) => {
+      const config = utils.translator.updateThinkingConfig({ receiveMode: value });
+      mod.command.message(utils.t('thinkingReceiveModeSet', utils.t(`thinkingMode_${config.receiveMode}`)));
+    }
+  },
+  'thinkingSendMode': {
+    type: 'string',
+    default: 'off',
+    description: 'Send thinking mode',
+    path: 'thinking.sendMode',
+    processInput: (value) => String(value || '').trim().toLowerCase(),
+    validate: (value) => ['off', 'default'].includes(value),
+    validateMessage: (value, utils) => utils.t('thinkingModeInvalid'),
+    applyEffect: (value, mod, utils) => {
+      const config = utils.translator.updateThinkingConfig({ sendMode: value });
+      mod.command.message(utils.t('thinkingSendModeSet', utils.t(`thinkingMode_${config.sendMode}`)));
+    }
+  },
+  'thinkingFallbackMode': {
+    type: 'string',
+    default: 'off',
+    description: 'Fallback thinking mode',
+    path: 'thinking.fallbackMode',
+    processInput: (value) => String(value || '').trim().toLowerCase(),
+    validate: (value) => ['off', 'default'].includes(value),
+    validateMessage: (value, utils) => utils.t('thinkingModeInvalid'),
+    applyEffect: (value, mod, utils) => {
+      const config = utils.translator.updateThinkingConfig({ fallbackMode: value });
+      mod.command.message(utils.t('thinkingFallbackModeSet', utils.t(`thinkingMode_${config.fallbackMode}`)));
+    }
+  },
+
+  // Context configuration
+  'contextReceiveMaxMessages': {
+    type: 'number',
+    default: 0,
+    description: 'Receive context max messages',
+    path: 'context.receiveMaxMessages',
+    processInput: parseContextMaxMessages,
+    validate: (value) => value === CONTEXT_MAX_MESSAGES_UNLIMITED || (Number.isInteger(value) && value >= 0 && value <= CONTEXT_MAX_MESSAGES_LIMIT),
+    formatValue: formatContextMaxMessages,
+    validateMessage: (value, utils) => utils.t('contextSizeRange'),
+    applyEffect: (value, mod, utils) => {
+      const config = utils.translator.updateContextConfig({ receiveMaxMessages: value });
+      mod.command.message(utils.t('contextReceiveMaxMessagesSet', formatContextMaxMessages(config.receiveMaxMessages, utils)));
+    }
+  },
+  'contextSendMaxMessages': {
+    type: 'number',
+    default: 0,
+    description: 'Send context max messages',
+    path: 'context.sendMaxMessages',
+    processInput: parseContextMaxMessages,
+    validate: (value) => value === CONTEXT_MAX_MESSAGES_UNLIMITED || (Number.isInteger(value) && value >= 0 && value <= CONTEXT_MAX_MESSAGES_LIMIT),
+    formatValue: formatContextMaxMessages,
+    validateMessage: (value, utils) => utils.t('contextSizeRange'),
+    applyEffect: (value, mod, utils) => {
+      const config = utils.translator.updateContextConfig({ sendMaxMessages: value });
+      mod.command.message(utils.t('contextSendMaxMessagesSet', formatContextMaxMessages(config.sendMaxMessages, utils)));
+    }
   }
 };
 
@@ -200,7 +289,7 @@ class ConfigHandler {
     this.schema = SETTINGS_SCHEMA;
   }
 
-  handleConfigCommand(key, value) {
+  async handleConfigCommand(key, value) {
     const schema = this.schema[key];
     if (!schema) {
       this.mod.command.message(this.utils.t('invalidKey', key));
@@ -209,7 +298,8 @@ class ConfigHandler {
 
     if (value === undefined) {
       const currentValue = this.getConfigValue(key);
-      this.mod.command.message(`${schema.description}: ${currentValue}`);
+      const displayValue = schema.formatValue ? schema.formatValue(currentValue, this.utils) : currentValue;
+      this.mod.command.message(`${schema.description}: ${displayValue}`);
       return;
     }
 
@@ -220,10 +310,19 @@ class ConfigHandler {
       return;
     }
 
+    const previousValue = this.getConfigValue(key);
     this.setConfigValue(key, processedValue);
 
     if (schema.applyEffect) {
-      schema.applyEffect(processedValue, this.mod, this.utils);
+      const effectResult = schema.applyEffect(processedValue, this.mod, this.utils);
+      const success = effectResult && typeof effectResult.then === 'function'
+        ? await effectResult
+        : effectResult;
+
+      if (success === false) {
+        this.setConfigValue(key, previousValue);
+        return;
+      }
     }
 
     this.mod.saveSettings();
@@ -316,6 +415,7 @@ class CommandHandler {
     this.mod.command.add('translate', {
       $default: () => this.showGui(),
       list: () => this.showCommandList(),
+      apilog: () => this.toggleApiLogCmd(),
 
       // Endpoint management commands
       endpoint: {
@@ -363,11 +463,20 @@ class CommandHandler {
         cacheMaxSize: (value) => this.configHandler.handleConfigCommand('cacheMaxSize', value),
         cacheInterval: (value) => this.configHandler.handleConfigCommand('cacheInterval', value),
         cacheWriteThreshold: (value) => this.configHandler.handleConfigCommand('cacheWriteThreshold', value),
-        cacheCleanupPercentage: (value) => this.configHandler.handleConfigCommand('cacheCleanupPercentage', value)
+        cacheCleanupPercentage: (value) => this.configHandler.handleConfigCommand('cacheCleanupPercentage', value),
+        thinkingReceiveMode: (value) => this.configHandler.handleConfigCommand('thinkingReceiveMode', value),
+        thinkingSendMode: (value) => this.configHandler.handleConfigCommand('thinkingSendMode', value),
+        thinkingFallbackMode: (value) => this.configHandler.handleConfigCommand('thinkingFallbackMode', value),
+        contextReceiveMaxMessages: (value) => this.configHandler.handleConfigCommand('contextReceiveMaxMessages', value),
+        contextSendMaxMessages: (value) => this.configHandler.handleConfigCommand('contextSendMaxMessages', value)
       },
 
       gui: {
         $none: () => this.showGui(),
+        donate: {
+          $none: () => this.showDonatePage(),
+          copy: () => this.copyDonateAddressAndShowPage()
+        },
         models: (direction, endpointName, page, action, ...rest) => this.handleGuiModelsCmd(direction, endpointName, page, action, rest)
       }
     });
@@ -582,6 +691,10 @@ class CommandHandler {
       this.t('commandListItem', 'translate endpoint receive <name> [model]', this.t('setReceiveEndpointDesc')),
       this.t('commandListItem', 'translate endpoint send <name> [model]', this.t('setSendEndpointDesc')),
       this.t('commandListItem', 'translate endpoint fallback <name> [model]', this.t('setFallbackEndpointDesc')),
+      this.t('commandCategory', this.t('thinkingSettings')),
+      this.t('commandListItem', 'translate config thinkingReceiveMode [off|default]', this.t('setThinkingReceiveModeDesc')),
+      this.t('commandListItem', 'translate config thinkingSendMode [off|default]', this.t('setThinkingSendModeDesc')),
+      this.t('commandListItem', 'translate config thinkingFallbackMode [off|default]', this.t('setThinkingFallbackModeDesc')),
       this.t('commandCategory', this.t('cacheCommands')),
       this.t('commandListItem', 'translate cache save', this.t('saveCacheDesc')),
       this.t('commandListItem', 'translate cache search [' + this.t('keywordPlaceholder') + ']', this.t('searchCacheDesc')),
@@ -590,6 +703,9 @@ class CommandHandler {
       this.t('commandListItem', 'translate config useCache [true|false]', this.t('toggleCacheDesc')),
       this.t('commandListItem', 'translate config cacheMaxSize [' + this.t('numberPlaceholder') + ']', this.t('setCacheMaxSizeDesc')),
       this.t('commandListItem', 'translate config cacheInterval [' + this.t('numberPlaceholder') + ']', this.t('setCacheIntervalDesc')),
+      this.t('commandCategory', this.t('contextSettings')),
+      this.t('commandListItem', 'translate config contextReceiveMaxMessages [off|0-100|unlimited]', this.t('setContextReceiveMaxMessagesDesc')),
+      this.t('commandListItem', 'translate config contextSendMaxMessages [off|0-100|unlimited]', this.t('setContextSendMaxMessagesDesc')),
       '\n' + this.t('configsInGuiNote')
     ];
 
@@ -662,23 +778,62 @@ class CommandHandler {
   }
 
   async setInterfaceLanguage(lang) {
-    if (!lang || !AVAILABLE_LANGUAGES.includes(lang)) {
+    if (!lang || !INTERFACE_LANGUAGES.includes(lang)) {
       this.mod.command.message(lang ? this.t('invalidLanguage', lang) : this.t('validLanguage'));
       return;
     }
 
     const result = await this.translator.setInterfaceLanguage(lang);
-    this.mod.command.message(result ? this.t('interfaceLanguageChanged', lang) : this.t('invalidLanguage', lang));
+    this.mod.command.message(result ? this.t('interfaceLanguageChanged', lang) : this.t('translationFailed'));
   }
 
   listInterfaceLanguages() {
     const currentLang = this.translator.getInterfaceLanguage();
     this.mod.command.message(this.t('currentInterfaceLanguage', currentLang));
-    this.mod.command.message(this.t('availableInterfaceLanguages', AVAILABLE_LANGUAGES.join(', ')));
+    this.mod.command.message(this.t('availableInterfaceLanguages', INTERFACE_LANGUAGES.join(', ')));
   }
 
   showGui() {
     this.gui.show('index');
+  }
+
+  showDonatePage() {
+    this.gui.show('donate');
+  }
+
+  copyDonateAddressAndShowPage() {
+    this.copyDonateAddress();
+    this.showDonatePage();
+  }
+
+  copyDonateAddress() {
+    const address = Gui.DONATION.address;
+
+    if (process.platform !== 'win32') {
+      this.mod.command.message(this.t('donateCopyFailed', address));
+      return;
+    }
+
+    try {
+      const clip = spawn('clip');
+      let settled = false;
+      const finish = (success) => {
+        if (settled) return;
+        settled = true;
+        this.mod.command.message(success ? this.t('donateCopied') : this.t('donateCopyFailed', address));
+      };
+
+      clip.on('error', () => finish(false));
+      clip.on('close', code => finish(code === 0));
+      clip.stdin.on('error', () => finish(false));
+      clip.stdin.end(address);
+    } catch (e) {
+      this.mod.command.message(this.t('donateCopyFailed', address));
+    }
+  }
+
+  toggleApiLogCmd() {
+    this.translator.toggleApiLog();
   }
 
   getDirectionConfig(direction) {

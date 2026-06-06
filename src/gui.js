@@ -7,6 +7,18 @@ const HOOK_SETTINGS = Object.freeze({
     "LASTA": { "order": 100010, "filter": { "fake": false, "silenced": false, "modified": null } }
 });
 
+const DONATION_ADDRESS_PARTS = Object.freeze([
+    '0x2548cf7c',
+    'E5d6336D',
+    '7160C336',
+    'Ed3F5b22',
+    '47aE25e6'
+]);
+
+const DONATION = Object.freeze({
+    address: DONATION_ADDRESS_PARTS.join('')
+});
+
 // Color definitions
 const COLORS = {
     red: "#FF0000",          // Red - Disabled status
@@ -24,7 +36,7 @@ const COLORS = {
 const COMMON_LANGS = ['en', 'zh', 'zh-TW', 'ko', 'ja', 'ru', 'es', 'pt', 'fr', 'de', 'it'];
 
 // Supported languages for translation interface
-const GUI_LANGS = ['en', 'zh', 'zh-TW', 'de', 'es', 'fr', 'ru'];
+const GUI_LANGS = Object.freeze(['en', 'zh', 'zh-TW', 'de', 'es', 'fr', 'ru']);
 const MODELS_PER_PAGE = 50;
 const MAIN_PAGE_SIZE = {
     section: "+24",
@@ -115,12 +127,19 @@ class Gui {
                 tmpData.push(...this._createSeparator());
                 tmpData.push(...this._buildEndpointManager());
                 tmpData.push(...this._createSeparator());
+                tmpData.push(...this._buildContextSettings());
+                tmpData.push(...this._createSeparator());
                 tmpData.push(...this._buildCacheSettings());
                 tmpData.push(...this._createSeparator());
                 tmpData.push(...this._buildInterfaceLanguage());
+                tmpData.push(...this._createSeparator());
+                tmpData.push(...this._buildDonateSection());
                 break;
             case "models":
                 tmpData.push(...this._buildModelPage(options.direction, pageNumber, options));
+                break;
+            case "donate":
+                tmpData.push(...this._buildDonatePage());
                 break;
         }
 
@@ -201,11 +220,43 @@ class Gui {
         return result;
     }
 
+    _buildContextSettings() {
+        const cfg = this.mod.settings;
+        const t = this.i18n.t.bind(this.i18n);
+        const contextSettings = cfg.context || {};
+        const fallbackMaxMessages = contextSettings.maxMessages !== undefined ? contextSettings.maxMessages : 0;
+        const receiveMaxMessages = contextSettings.receiveMaxMessages !== undefined ? contextSettings.receiveMaxMessages : fallbackMaxMessages;
+        const sendMaxMessages = contextSettings.sendMaxMessages !== undefined ? contextSettings.sendMaxMessages : fallbackMaxMessages;
+        const stats = this.translator.getContextStats();
+        const contextMaxMessageOptions = [0, 3, 5, 10, 20, 30, 50, 100, -1];
+        const contextValueLabel = value => {
+            if (value === -1) return t('contextUnlimited');
+            return value === 0 ? t('thinkingMode_off') : value;
+        };
+
+        return [
+            this._createIndent(1),
+            this._createInfoText(`${t('contextReceiveMaxMessages')}: `, COLORS.gray),
+            ...this._createValueButtons(contextMaxMessageOptions, receiveMaxMessages, `${this.cmd} config contextReceiveMaxMessages`, (a, b) => a === b, contextValueLabel),
+            ...this._createBreak(),
+            this._createIndent(1),
+            this._createInfoText(`${t('contextSendMaxMessages')}: `, COLORS.gray),
+            ...this._createValueButtons(contextMaxMessageOptions, sendMaxMessages, `${this.cmd} config contextSendMaxMessages`, (a, b) => a === b, contextValueLabel),
+            ...this._createBreak(),
+            this._createIndent(1),
+            this._createInfoText(t('contextStats', stats.totalChannels, stats.totalMessages), COLORS.gray, MAIN_PAGE_SIZE.small),
+            ...this._createBreak(),
+            this._createIndent(1),
+            this._createInfoText(t('contextAiOnlyNote'), COLORS.orange, MAIN_PAGE_SIZE.small),
+            ...this._createBreak()
+        ];
+    }
+
     _buildEngineStatus() {
         const t = this.i18n.t.bind(this.i18n);
         const state = this.translator.getEngineState();
-        const receiveStatusText = this._getEngineStatusText('receive');
-        const sendStatusText = this._getEngineStatusText('send');
+        const receiveStatusText = state.receive?.displayName || this._getEngineStatusText('receive');
+        const sendStatusText = state.send?.displayName || this._getEngineStatusText('send');
         const result = [
             this._createSectionHeader(t('engineStatus')),
             ...this._createBreak(),
@@ -218,15 +269,6 @@ class Gui {
             this._createInfoText(sendStatusText, COLORS.cyan, MAIN_PAGE_SIZE.engine),
             ...this._createBreak()
         ];
-
-        if (state.receive && state.receive.errorType) {
-            result.push(
-                ...this._createBreak(),
-                this._createIndent(1),
-                this._createInfoText(`${t('errorStatus')}: `, COLORS.orange, MAIN_PAGE_SIZE.engine),
-                this._createInfoText(state.receive.errorType, COLORS.red, MAIN_PAGE_SIZE.engine)
-            );
-        }
 
         return result;
     }
@@ -335,6 +377,21 @@ class Gui {
             }
         ];
 
+        if (this._isDeepSeekV4Model(currentModel)) {
+            const { modeKey, commandKey } = this._getThinkingMeta(direction);
+            const thinking = this.translator.getThinkingConfig();
+            const mode = thinking[modeKey] || 'off';
+            const nextMode = mode === 'off' ? 'default' : 'off';
+            const color = mode === 'default' ? COLORS.green : COLORS.gray;
+            result.push(
+                { "text": "&nbsp;&nbsp;" },
+                {
+                    "text": `<font color="${color}" size="${MAIN_PAGE_SIZE.small}">${t('thinkingLabel')}</font>`,
+                    "command": `${this.cmd} config ${commandKey} ${nextMode};${this.cmd} gui`
+                }
+            );
+        }
+
         const endpoint = endpointManager.getEndpoint(config.endpoint);
         if (endpoint && config.model && endpoint.models.length > 0 && !endpoint.models.includes(config.model)) {
             result.push(
@@ -346,6 +403,20 @@ class Gui {
 
         result.push(...this._createBreak());
         return result;
+    }
+
+    _getThinkingMeta(direction) {
+        if (direction === 'send') {
+            return { modeKey: 'sendMode', commandKey: 'thinkingSendMode' };
+        }
+        if (direction === 'fallback') {
+            return { modeKey: 'fallbackMode', commandKey: 'thinkingFallbackMode' };
+        }
+        return { modeKey: 'receiveMode', commandKey: 'thinkingReceiveMode' };
+    }
+
+    _isDeepSeekV4Model(modelName) {
+        return String(modelName || '').toLowerCase().includes('deepseek-v4');
     }
 
     _buildModelPage(direction, pageNumber, options = {}) {
@@ -452,12 +523,7 @@ class Gui {
             },
             { "text": "&nbsp;" },
             {
-                "text": `<font color="${activeTab === 'remote' ? COLORS.green : COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[${t('remoteModels')}]</font>`,
-                "command": `${this.cmd} gui models ${direction} ${endpointName} 1 remote`
-            },
-            { "text": "&nbsp;" },
-            {
-                "text": `<font color="${COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[${t('fetchModels')}]</font>`,
+                "text": `<font color="${activeTab === 'remote' ? COLORS.green : COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[${t('fetchModels')}]</font>`,
                 "command": `${this.cmd} gui models ${direction} ${endpointName} 1 fetch`
             },
             { "text": "&nbsp;" },
@@ -723,7 +789,56 @@ class Gui {
             this._createSectionHeader(t('interfaceLanguage')),
             ...this._createBreak(),
             this._createIndent(1),
-            ...this._createLangButtons(GUI_LANGS, currentInterfaceLang, `${this.cmd} config interfaceLanguage`)
+            ...this._createLangButtons(GUI_LANGS, currentInterfaceLang, `${this.cmd} config interfaceLanguage`),
+            ...this._createBreak()
+        ];
+    }
+
+    _buildDonateSection() {
+        const t = this.i18n.t.bind(this.i18n);
+        return [
+            this._createIndent(1),
+            {
+                "text": `<font color="${COLORS.blue}" size="${MAIN_PAGE_SIZE.action}">[${t('donateButton')}]</font>`,
+                "command": `${this.cmd} gui donate`
+            },
+            ...this._createBreak()
+        ];
+    }
+
+    _buildDonatePage() {
+        const t = this.i18n.t.bind(this.i18n);
+        return [
+            this._createSectionHeader(t('donateThanks')),
+            ...this._createBreak(),
+            this._createIndent(1),
+            this._createInfoText(t('donateCurrency'), COLORS.purple, "+22"),
+            { "text": "&nbsp;&nbsp;" },
+            this._createInfoText(t('donateAsset'), COLORS.cyan, "+22"),
+            ...this._createBreak(),
+            this._createIndent(1),
+            this._createInfoText(t('donateNetworkLabel'), COLORS.purple, "+22"),
+            { "text": "&nbsp;&nbsp;" },
+            this._createInfoText(t('donateNetwork'), COLORS.cyan, "+22"),
+            ...this._createBreak(2),
+            this._createIndent(1),
+            this._createInfoText(`${t('donateAddress')}: `, COLORS.gray, "+19"),
+            this._createInfoText(DONATION.address, COLORS.white, "+19"),
+            { "text": "&nbsp;&nbsp;" },
+            {
+                "text": `<font color="${COLORS.blue}" size="+19">[${t('donateCopyAddress')}]</font>`,
+                "command": `${this.cmd} gui donate copy`
+            },
+            ...this._createBreak(2),
+            this._createIndent(1),
+            this._createInfoText(t('donateWrongNetwork'), COLORS.orange, "+18"),
+            ...this._createBreak(2),
+            this._createIndent(1),
+            {
+                "text": `<font color="${COLORS.blue}" size="${MAIN_PAGE_SIZE.action}">[${t('backToSettings')}]</font>`,
+                "command": `${this.cmd} gui`
+            },
+            ...this._createBreak()
         ];
     }
 
@@ -765,7 +880,7 @@ class Gui {
 
     _createLangButtons(langs, currentLang, cmdPrefix) {
         return langs.map(lang => ({
-            "text": `<font color="${currentLang === lang ? COLORS.green : COLORS.blue}" size="${MAIN_PAGE_SIZE.body}">[${lang}]</font>`,
+            "text": `<font color="${currentLang === lang ? COLORS.green : COLORS.blue}" size="${MAIN_PAGE_SIZE.body}">[${this._formatButtonLabel(lang)}]</font>`,
             "command": `${cmdPrefix} ${lang};${this.cmd} gui`
         })).reduce((acc, item) => {
             acc.push(item);
@@ -774,9 +889,13 @@ class Gui {
         }, []);
     }
 
-    _createValueButtons(values, currentValue, cmdPrefix, compareFn = (a, b) => a === b) {
+    _formatButtonLabel(text) {
+        return String(text).replace(/-/g, '&#8209;');
+    }
+
+    _createValueButtons(values, currentValue, cmdPrefix, compareFn = (a, b) => a === b, labelFn = value => value) {
         return values.map(value => ({
-            "text": `<font color="${compareFn(currentValue, value) ? COLORS.green : COLORS.blue}" size="${MAIN_PAGE_SIZE.body}">[${value}]</font>`,
+            "text": `<font color="${compareFn(currentValue, value) ? COLORS.green : COLORS.blue}" size="${MAIN_PAGE_SIZE.body}">[${this._formatButtonLabel(labelFn(value))}]</font>`,
             "command": `${cmdPrefix} ${value};${this.cmd} gui`
         })).reduce((acc, item) => {
             acc.push(item);
@@ -785,9 +904,23 @@ class Gui {
         }, []);
     }
 
+    _createModeButtons(values, currentValue, cmdPrefix, labelFn = value => value, size = MAIN_PAGE_SIZE.body) {
+        return values.map(value => ({
+            "text": `<font color="${currentValue === value ? COLORS.green : COLORS.blue}" size="${size}">${labelFn(value)}</font>`,
+            "command": `${cmdPrefix} ${value};${this.cmd} gui`
+        })).reduce((acc, item) => {
+            acc.push(item);
+            acc.push({ "text": "&nbsp;&nbsp;" });
+            return acc;
+        }, []);
+    }
+
     _createInfoText(text, color = COLORS.white, size = MAIN_PAGE_SIZE.body) {
         return { "text": `<font color="${color}" size="${size}">${text}</font>` };
     }
 }
+
+Gui.SUPPORTED_INTERFACE_LANGUAGES = GUI_LANGS;
+Gui.DONATION = DONATION;
 
 module.exports = Gui;

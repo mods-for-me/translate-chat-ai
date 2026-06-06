@@ -1,11 +1,11 @@
 {
     "name": "translate-chat-ai",
     "author": "hyacinth",
-    "version": "05/09/2026",
+    "version": "06/14/2026",
     "description": "Translates incoming and outgoing messages to another language using AI models.",
     "options": {
         "niceName": "translate-chat-ai",
-        "settingsVersion": 1,
+        "settingsVersion": 2,
         "settingsFile": "config.json",
         "settingsMigrator": "src/setting_migration.js"
     },

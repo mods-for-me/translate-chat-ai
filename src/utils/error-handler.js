@@ -5,6 +5,9 @@
 
 'use strict';
 
+const TRANSLATION_REQUEST_TIMEOUT_CODE = 'TRANSLATION_REQUEST_TIMEOUT';
+const TRANSLATION_REQUEST_TIMEOUT_MS = 90000;
+
 /**
  * Get translation error type
  * @param {Error} e Error object
@@ -16,6 +19,11 @@ function getErrorType(e, provider = '', t = null) {
   const translate = t || (key => key);
   const msg = String(e);
   let statusCode = e.statusCode || e.status || (e.response && e.response.status);
+
+  if (e.code === TRANSLATION_REQUEST_TIMEOUT_CODE) {
+    const timeoutSeconds = Math.round((e.timeoutMs || TRANSLATION_REQUEST_TIMEOUT_MS) / 1000);
+    return translate('translationRequestTimeoutError', timeoutSeconds);
+  }
 
   // Attempt to extract HTTP status code from error message
   if (!statusCode) {

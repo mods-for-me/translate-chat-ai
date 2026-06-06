@@ -12,6 +12,7 @@ const { TranslationService, AVAILABLE_LANGUAGES } = require('./core/translation-
 const ChatHooks = require('./core/chat-hooks');
 const CommandHandler = require('./command');
 const { defaultCacheManager } = require('./managers/cache-manager');
+const { ContextManager } = require('./managers/context-manager');
 
 module.exports = class Translator {
   constructor(mod) {
@@ -19,19 +20,28 @@ module.exports = class Translator {
     this.i18n = new I18nManager(mod);
     this.endpointManager = new EndpointManager(mod);
     this.translationService = new TranslationService(this.endpointManager, this.i18n);
-
-    // Enable cache by default
-    if (this.mod.settings.useCache === undefined) {
-      this.mod.settings.useCache = true;
+    this.translationService.setApiLogLogger(message => this.mod.log(message));
+    this.mod.settings.thinking = {
+      receiveMode: 'off',
+      sendMode: 'off',
+      fallbackMode: 'off',
+      ...(this.mod.settings.thinking || {})
+    };
+    this.translationService.setThinkingConfig(this.mod.settings.thinking);
+    if (this.mod.settings.context) {
+      if (this.mod.settings.context.enabled === false) {
+        this.mod.settings.context.receiveMaxMessages = 0;
+        this.mod.settings.context.sendMaxMessages = 0;
+      }
+      delete this.mod.settings.context.enabled;
     }
-    defaultCacheManager.setEnabled(this.mod.settings.useCache);
+    this.contextManager = new ContextManager(this.mod.settings.context || {});
 
-    // Build cache path from index.js location (src/) to avoid path issues
-    const cacheConfig = Object.assign({}, this.mod.settings.cache || {});
-    cacheConfig.cachePath = path.join(__dirname, cacheConfig.cachePath || '../data/translation-cache.json');
+    const cacheEnabled = this._normalizeCacheSettings();
+    const cacheConfig = this._buildCacheConfig(this.mod.settings.cache || {}, cacheEnabled);
     defaultCacheManager.updateConfig(cacheConfig);
 
-    this.chatHooks = new ChatHooks(mod, this.translationService, this.i18n);
+    this.chatHooks = new ChatHooks(mod, this.translationService, this.i18n, this.contextManager);
 
     // Async initialization
     this._initAsync();
@@ -48,6 +58,35 @@ module.exports = class Translator {
         this.mod.command.message(this.getModelSummaryLine());
       }
     });
+  }
+
+  _normalizeCacheSettings() {
+    const settings = this.mod.settings;
+    if (!settings.cache) settings.cache = {};
+
+    const hasUseCache = typeof settings.useCache === 'boolean';
+    const hasLegacyCacheEnabled = typeof settings.cache.enabled === 'boolean';
+    const enabled = hasUseCache
+      ? settings.useCache
+      : (hasLegacyCacheEnabled ? settings.cache.enabled : true);
+
+    settings.useCache = enabled;
+    delete settings.cache.enabled;
+
+    return enabled;
+  }
+
+  _buildCacheConfig(cacheSettings, enabled) {
+    const cacheConfig = { ...cacheSettings };
+    delete cacheConfig.enabled;
+
+    const cachePath = cacheConfig.cachePath || '../data/translation-cache.json';
+    cacheConfig.cachePath = path.isAbsolute(cachePath)
+      ? cachePath
+      : path.resolve(__dirname, cachePath);
+    cacheConfig.enabled = enabled;
+
+    return cacheConfig;
   }
 
   async _initAsync() {
@@ -88,6 +127,7 @@ module.exports = class Translator {
 
   getReceiveProvider() { return this.translationService.getReceiveProvider(); }
   getSendProvider() { return this.translationService.getSendProvider(); }
+  toggleApiLog() { return this.translationService.toggleApiLog(); }
 
   getEngineState() {
     return {
@@ -102,8 +142,41 @@ module.exports = class Translator {
   // Cache Management
   getCacheStats() { return this.translationService.getCacheStats(); }
 
+  getContextStats() { return this.contextManager.getStats(); }
+
+  getThinkingConfig() {
+    return {
+      receiveMode: 'off',
+      sendMode: 'off',
+      fallbackMode: 'off',
+      ...(this.mod.settings.thinking || {})
+    };
+  }
+
+  updateThinkingConfig(config) {
+    this.mod.settings.thinking = {
+      ...this.getThinkingConfig(),
+      ...config
+    };
+    this.translationService.setThinkingConfig(this.mod.settings.thinking);
+    return this.getThinkingConfig();
+  }
+
+  updateContextConfig(config) {
+    this.mod.settings.context = {
+      ...(this.mod.settings.context || {}),
+      ...config
+    };
+    delete this.mod.settings.context.enabled;
+    this.contextManager.updateConfig(config);
+    return this.contextManager.getConfig();
+  }
+
+  clearContext() { return this.contextManager.clearAll(); }
+
   setCacheEnabled(enabled) {
     this.mod.settings.useCache = enabled;
+    if (this.mod.settings.cache) delete this.mod.settings.cache.enabled;
     return defaultCacheManager.setEnabled(enabled);
   }
 
@@ -191,6 +264,7 @@ module.exports = class Translator {
     }
     // Stop auto-save timer
     defaultCacheManager.destroy();
+    this.contextManager.clearAll();
   }
 
 };

@@ -60,7 +60,6 @@ function simplifyModelName(modelName, maxLength = 18) {
     const suffixPatterns = [
         /-chat$/i,
         /-turbo$/i,
-        /-preview$/i,
         /-latest$/i,
         /-\d{4}-\d{2}-\d{2}$/,  // Date suffix -2024-07-18
         /-\d{8}$/,              // Compact date -20241022
@@ -79,6 +78,29 @@ function simplifyModelName(modelName, maxLength = 18) {
     return name;
 }
 
+function formatProviderLabel(provider, contextCount = 0) {
+    if (provider && typeof provider === 'object') {
+        const info = provider;
+        const fallbackLabel = formatProviderLabel(info.provider, contextCount);
+        if (info.usedFallback && info.primaryProvider && info.primaryErrorType) {
+            return `${fallbackLabel}, ${info.primaryErrorType}`;
+        }
+        return fallbackLabel;
+    }
+
+    if (!contextCount || provider === 'Cache' || provider === 'Google') {
+        return provider;
+    }
+
+    return `${provider} +${contextCount}`;
+}
+
+function formatFallbackFailure(error) {
+    if (!error || !error.primaryErrorType || !error.fallbackErrorType) return '';
+
+    return `${error.primaryErrorType} / ${error.fallbackErrorType}`;
+}
+
 /**
  * Chat hooks management class
  */
@@ -87,11 +109,13 @@ class ChatHooks {
      * @param {Object} mod - TeraToolbox module instance
      * @param {TranslationService} translationService - Translation service instance
      * @param {Object} i18n - I18n instance
+     * @param {ContextManager} contextManager - Context manager instance
      */
-    constructor(mod, translationService, i18n) {
+    constructor(mod, translationService, i18n, contextManager = null) {
         this.mod = mod;
         this.translationService = translationService;
         this.i18n = i18n;
+        this.contextManager = contextManager;
     }
 
     /**
@@ -112,10 +136,18 @@ class ChatHooks {
             if (this.mod.game.me.is(event.gameId)) return;
             if (!this._isReceiveChannelEnabled(event.channel)) return;
 
-            const result = await this._handleIncoming(event.message);
+            const result = await this._handleIncoming(event, packet);
             if (!result) return;
 
-            const provider = simplifyModelName(result.provider);
+            const provider = formatProviderLabel(
+                {
+                    provider: simplifyModelName(result.provider),
+                    usedFallback: result.usedFallback,
+                    primaryProvider: simplifyModelName(result.primaryProvider),
+                    primaryErrorType: result.primaryErrorType
+                },
+                result.contextCount
+            );
             this.mod.send(packet, version, {
                 ...event,
                 message: `<FONT>(${provider}) ${result.text}</FONT>`
@@ -189,20 +221,78 @@ class ChatHooks {
         return cfg[key] !== false;
     }
 
+    _isContextEnabled() {
+        return !!this.contextManager;
+    }
+
+    _getChannelKey(packet, event) {
+        return this.contextManager
+            ? this.contextManager.getChannelKey(packet, event)
+            : `chat_${event?.channel ?? 0}`;
+    }
+
+    _getChannelName(packet, event) {
+        if (packet === 'S_WHISPER' || packet === 'C_WHISPER') return 'Whisper';
+        if (packet === 'S_PRIVATE_CHAT') return 'Private';
+
+        const channelNames = {
+            0: 'General',
+            1: 'Party',
+            2: 'Guild',
+            4: 'Trade',
+            21: 'Team',
+            27: 'Global'
+        };
+
+        return channelNames[event?.channel] || null;
+    }
+
+    _getContextHistory(channelKey, direction) {
+        if (!this._isContextEnabled()) return [];
+        return this.contextManager.getContextArray(channelKey, direction);
+    }
+
+    _isContextPromptEnabled(direction) {
+        if (!this.contextManager || typeof this.contextManager.getConfig !== 'function') return false;
+
+        const config = this.contextManager.getConfig();
+        const maxMessages = direction === 'send'
+            ? config.sendMaxMessages
+            : config.receiveMaxMessages;
+        return maxMessages !== 0;
+    }
+
     /**
      * Handle incoming message
      * @private
      */
-    async _handleIncoming(message) {
-        const sanitized = message.replace(/<(.+?)>|&rt;|&lt;|&gt;/g, '').replace(/\s+$/, '');
+    async _handleIncoming(event, packet) {
+        const sanitized = event.message.replace(/<(.+?)>|&rt;|&lt;|&gt;/g, '').replace(/\s+$/, '');
         if (sanitized === '') return null;
 
         try {
+            const channelKey = this._getChannelKey(packet, event);
+            const senderName = event.name || event.authorName || 'Unknown';
+            const myName = this.mod.game.me.name || null;
+            const contextHistory = this._getContextHistory(channelKey, 'receive');
+
+            if (this._isContextEnabled()) {
+                this.contextManager.addMessage(channelKey, senderName, sanitized, false);
+            }
+
             const result = await this.translationService.translateForReceive(
                 sanitized,
                 this.mod.settings.targetLang,
                 this.mod.settings.sourceLang,
-                this.mod.settings.useCache
+                this.mod.settings.useCache,
+                {
+                    contextHistory,
+                    includeContext: this._isContextPromptEnabled('receive'),
+                    senderName,
+                    myName,
+                    channelName: this._getChannelName(packet, event),
+                    direction: 'receive'
+                }
             );
 
             // Skip display if translation was skipped or result is same as original
@@ -213,9 +303,14 @@ class ChatHooks {
                 result.text = normalizeNa(result.text);
             }
 
+            result.contextCount = contextHistory.length;
             return result;
         } catch (e) {
             this.mod.error('Incoming message translation failed:', e);
+            const fallbackFailure = formatFallbackFailure(e);
+            if (fallbackFailure) {
+                this.mod.command.message(`(${fallbackFailure})`);
+            }
             return null;
         }
     }
@@ -232,11 +327,24 @@ class ChatHooks {
         }
 
         try {
+            const channelKey = this._getChannelKey(packet, event);
+            const senderName = this.mod.game.me.name || 'Me';
+            const myName = senderName;
+            const contextHistory = this._getContextHistory(channelKey, 'send');
+
             const result = await this.translationService.translateForSend(
                 sanitized,
                 this.mod.settings.sendLang,
                 'auto',
-                this.mod.settings.useCache
+                this.mod.settings.useCache,
+                {
+                    contextHistory,
+                    includeContext: this._isContextPromptEnabled('send'),
+                    senderName,
+                    myName,
+                    channelName: this._getChannelName(packet, event),
+                    direction: 'send'
+                }
             );
 
             // Skip if translation was skipped or result is same as original
@@ -250,10 +358,27 @@ class ChatHooks {
                 message: `<FONT>${result.text}</FONT>`
             });
 
-            const provider = simplifyModelName(result.provider);
+            if (this._isContextEnabled()) {
+                this.contextManager.addMessage(channelKey, senderName, result.text, true, sanitized);
+            }
+
+            const provider = formatProviderLabel(
+                {
+                    provider: simplifyModelName(result.provider),
+                    usedFallback: result.usedFallback,
+                    primaryProvider: simplifyModelName(result.primaryProvider),
+                    primaryErrorType: result.primaryErrorType
+                },
+                contextHistory.length
+            );
             this.mod.command.message(`(${provider}) ${sanitized}`);
         } catch (e) {
             this.mod.error('Outgoing message translation failed:', e);
+            const fallbackFailure = formatFallbackFailure(e);
+            if (fallbackFailure) {
+                this.mod.command.message(`(${fallbackFailure})`);
+                return;
+            }
             this.mod.send(packet, version, event);
         }
     }

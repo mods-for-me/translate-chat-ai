@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Translates incoming and outgoing messages to another language using AI models.",
   "main": "src/index.js",
-  "author": "hyacinth/hsdn/Pravv/HakuryuuDom/teralove",
+  "author": "hyacinth",
   "license": "MIT",
   "devDependencies": {
     "eslint": "^6.4.0",

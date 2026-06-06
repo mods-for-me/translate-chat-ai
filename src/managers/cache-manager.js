@@ -149,15 +149,6 @@ class CacheManager {
     this.modified = true;
   }
 
-  _removeTail() {
-    if (this.head.next === this.tail) return null;
-    const node = this.tail.prev;
-    node.prev.next = this.tail;
-    this.tail.prev = node.prev;
-    node.prev = node.next = null;
-    return node;
-  }
-
   // Cache operations
   get(key) {
     if (this.config.enabled === false) return null;

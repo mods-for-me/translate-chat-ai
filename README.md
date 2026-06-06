@@ -20,12 +20,42 @@ TERA chat translation plugin. Supports Google Translate (default) and custom AI 
 ## Description
 
 *   **Google Translate**:
-    *   Built-in Google Translate works out of the box with no configuration required.
+    *   Built-in Google Translate requires no configuration.
 
 *   **AI Translation Interface**:
     *   Supports adding OpenAI-compatible API endpoints.
     *   Works with ChatGPT, Gemini, DeepSeek,etc.
     *   Requires obtaining an API key and adding it via command.
+
+*   **Context Reference Translation**:
+    *   **Feature Description**: When using AI models, this feature can be enabled. The plugin sends recent chat history, current speaker, channel information, and other contextual data to the AI, allowing the model to translate based on conversation context for more natural and accurate results.
+    
+    *   **Usage Example**:
+        
+        Suppose a Russian player sees the following conversation in a party channel on an English server:
+        ```
+        [Aria]: Kael said he can heal for RK-9
+        [Mira]: sounds good, we still need one healer
+        [Aria]: invite him  ← to be translated
+        ```
+        
+        With context reference enabled, the AI receives a prompt similar to:
+        ```text
+        [Context: TERA in-game chat window]
+        [Plugin user: Владимир]
+        [Channel: Party]
+        [Recent Chat History]
+        [Aria]: Kael said he can heal for RK-9
+        [Mira]: sounds good, we still need one healer
+
+        [Translate Current Message]
+        Sender: Aria
+        Current message: invite him
+        ```
+        
+    *   **Important Notes**:
+        - More context messages increase input token consumption
+        - This feature only works with AI models; Google Translate does not support context reference
 
 *   **Local Cache**:
     *   Caches translated content locally; identical content does not require repeated API requests.
@@ -36,7 +66,7 @@ TERA chat translation plugin. Supports Google Translate (default) and custom AI 
 *   **Graphical User Interface (GUI)**:
     *   Type `/8 translate` to open the graphical settings interface.
     *   Switch translation engines, set languages, manage cache, etc.
-    *   Interface supports multiple display languages.
+    *   Interface supports all the following languages. `(This feature requires configuring an AI model, command: /8 translate interface <language_code>)`
 
 ### Supported Language Codes
 `am, ar, az, be, bg, bn, ca, cs, da, de, el, en, es, et, eu, fa, fi, fr, gu, he, hi, hr, hu, hy, is, it, ja, ka, kn, ko, ku, lo, lt, lv, ml, mr, ms, nl, no, or, pa, pl, pt, ro, ru, sk, sl, sq, sr, sv, ta, te, th, tl, tr, uk, ur, vi, yo, zh, zh-TW, auto`
@@ -73,17 +103,9 @@ Format: `/8 translate endpoint add <name> <API_URL> <key>`
 Type `/8 translate` to open the graphical interface. In **Receive Settings** or **Send Settings**, select **Translation Provider** as the endpoint you just added (e.g., `mygpt`), then click the **Fetch Remote Model List** button. The plugin will automatically retrieve available models from the remote API for you to choose from.
 
 ### 3. Fallback When Fetching Fails
-If the GUI fails to fetch the remote model list, you can use commands to fetch or set models manually.
+If the GUI fails to fetch the remote model list, you can manually set models with a command.
 
-**Fetch remote models via command:**
-Format: `/8 translate endpoint fetch-models <name>`
-```bash
-/8 translate endpoint fetch-models mygpt
 ```
-
-**Manually set model list:**
-Format: `/8 translate endpoint models <name> <model_list>`
-```bash
 /8 translate endpoint models mygpt gpt-4o-mini,gpt-3.5-turbo
 ```
 
@@ -91,17 +113,53 @@ Format: `/8 translate endpoint models <name> <model_list>`
 
 ## API Providers
 
-### OpenRouter (Recommended)
+### DeepSeek V4 (Recommended)
 
-[OpenRouter](https://openrouter.ai/) offers various free and paid models. Users who have purchased $10 or more in credits can enjoy 1000 calls per day for each free model (50 calls/day for users without credits). Paid models are charged based on usage.
+[DeepSeek](https://platform.deepseek.com/) official API supports automatic prefix caching. The first request is charged at the normal input price; after the cache is built, cached input content is charged at a lower cache-hit price. The cache is usually built within a few seconds, and unused cache entries are automatically cleared after a long idle period, usually from a few hours to a few days.
+
+Based on official pricing, the cache-hit input price is about 98% lower than the non-cache-hit price for `deepseek-v4-flash`, and about 99.2% lower for `deepseek-v4-pro`. This plugin has been optimized for this mechanism, so DeepSeek V4 models can trigger prefix caching and greatly reduce translation cost.
+
+Test message examples:
+- Test conditions: context reference disabled in the plugin, model thinking disabled
+- Translation direction: English -> Russian
+- Example 1: `Where you at?`
+  - `deepseek-v4-flash` translation: `Ты где?`, about `303k msgs / $1` after a cache hit
+  - `deepseek-v4-pro` translation: `Где ты?`, about `104k msgs / $1` after a cache hit
+- Example 2: `What are you doing right now?`
+  - `deepseek-v4-flash` translation: `Чем ты сейчас занимаешься?`, about `195k msgs / $1` after a cache hit
+  - `deepseek-v4-pro` translation: `Чем сейчас занят?`, about `79k msgs / $1` after a cache hit
+- Example 3: `You haven't been online for a long time.`
+  - `deepseek-v4-flash` translation: `Давно тебя не было в игре.`, about `164k msgs / $1` after a cache hit
+  - `deepseek-v4-pro` translation: `Тебя давно не было в сети.`, about `60k msgs / $1` after a cache hit
+
+The longer the source text and translated text, the more input and output tokens will increase.
+
+| Model | Non-cache-hit $1 approx. translations | After cache hit $1 approx. translations |
+| :--- | :--- | :--- |
+| `deepseek-v4-flash (thinking disabled)` | About `42k-48k` msgs | About `164k-303k` msgs |
+| `deepseek-v4-pro (thinking disabled)` | About `13.9k-15.4k` msgs | About `60k-104k` msgs |
+| `deepseek-v4-flash (default thinking)` | About `11k-15k` msgs | About `13k-21k` msgs |
+| `deepseek-v4-pro (default thinking)` | About `2.2k-4.4k` msgs | About `2.6k-5.7k` msgs |
+
+> The table is estimated from measured short-chat token usage and official DeepSeek V4 pricing, for reference only. Actual translation count depends on source length, translated output length, cache-hit behavior, whether thinking is enabled, and whether context reference is enabled. Context reference sends extra chat history, so input token usage increases noticeably.
+>
+> DeepSeek V4 enables thinking by default. Thinking may improve translation quality, but it generates reasoning tokens and increases both cost and latency. Disabling thinking lowers cost and latency, usually returning the translation in about 1 second.
+>
+> After selecting a `deepseek-v4` model in the GUI, a `Thinking` text appears after the receive, send, and fallback model rows. Click the text to switch thinking mode separately for receive, send, and fallback directions; green means default thinking, and normal gray means thinking disabled.
+
+**Configuration Example:**
+```bash
+/8 translate endpoint add deepseek https://api.deepseek.com/v1 sk-api-key
+```
+
+### OpenRouter
+
+[OpenRouter](https://openrouter.ai/) offers various free and paid models. Users who have purchased $10 or more in credits can enjoy 20 requests per minute and 1000 calls per day for free models. Paid models are charged based on usage.
 
 **Configuration Example:**
 ```bash
 /8 translate endpoint add openrouter https://openrouter.ai/api/v1 sk-api-key
 ```
-After adding, select the `openrouter` endpoint in the GUI and click the **Fetch Remote Model List** button to retrieve available models.
-
-> 💡 **Finding Free Models**: Visit the [OpenRouter Models](https://openrouter.ai/models) page and search for `free` to see all available free models. If the GUI fails to fetch the model list, you can manually add model names with `translate endpoint models` as a fallback.
 
 ### Google Gemini
 
@@ -109,14 +167,13 @@ After adding, select the `openrouter` endpoint in the GUI and click the **Fetch 
 ```bash
 /8 translate endpoint add gemini https://generativelanguage.googleapis.com/v1beta/openai api-key
 ```
-After adding, select the `gemini` endpoint in the GUI and click the **Fetch Remote Model List** button to retrieve available models.
 
 > ⚠️ **Note**: The Gemini endpoint URL differs from the standard OpenAI format. The base path is `https://generativelanguage.googleapis.com/v1beta/openai`.
 
 ---
 ## Interface Preview
 
-![Interface Preview](https://i.imgur.com/c8KcL8d.jpeg)
+![Interface Preview](https://i.imgur.com/Okeqild.jpeg)
 
 ---
 
@@ -136,6 +193,11 @@ After adding, select the `gemini` endpoint in the GUI and click the **Fetch Remo
 | `/8 translate config sourceLang <code>` | Set source language (default `auto`) |
 | `/8 translate config targetLang <code>` | Set receive target language (e.g., `zh`) |
 | `/8 translate config sendLang <code>` | Set send target language (e.g., `en`) |
+| `/8 translate config thinkingReceiveMode <off/default>` | Set receive thinking mode; currently only applies automatically to `deepseek-v4` models |
+| `/8 translate config thinkingSendMode <off/default>` | Set send thinking mode; currently only applies automatically to `deepseek-v4` models |
+| `/8 translate config thinkingFallbackMode <off/default>` | Set fallback thinking mode; currently only applies automatically to `deepseek-v4` models |
+| `/8 translate config contextReceiveMaxMessages <off\|0-100\|unlimited>` | Set receive context count (`off`/`0` disables receive context, `unlimited` removes the limit) |
+| `/8 translate config contextSendMaxMessages <off\|0-100\|unlimited>` | Set send context count (`off`/`0` disables send context, `unlimited` removes the limit) |
 | `/8 translate config interfaceLanguage <code>` | Set interface display language |
 | `/8 translate interface list` | List supported interface languages |
 | `/8 translate interface <code>` | Quick command to switch interface language |

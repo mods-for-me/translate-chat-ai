@@ -22,7 +22,7 @@ const CHROME_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit
  * @property {string} url - API base URL (v1 format, excluding /chat/completions)
  * @property {string} key - API key
  * @property {string[]} models - List of available models
- * @property {string[]} remoteModels - Last fetched remote model list
+ * @property {string[]} remoteModels - Last fetched remote model list, memory only
  * @property {Object} extraParams - Extra API parameters
  */
 
@@ -47,9 +47,14 @@ class EndpointManager {
         this.receiveConfig = { endpoint: 'google', model: '' };
         this.sendConfig = { endpoint: 'google', model: '' };
         this.fallbackConfig = { endpoint: 'google', model: '' };
+        this._hasPersistedRemoteModels = false;
 
         // Load from settings
         this._loadFromSettings();
+
+        if (this._hasPersistedRemoteModels) {
+            this._saveToSettings();
+        }
     }
 
     /**
@@ -63,12 +68,16 @@ class EndpointManager {
         if (settings.endpoints && typeof settings.endpoints === 'object') {
             for (const [name, endpoint] of Object.entries(settings.endpoints)) {
                 if (endpoint && endpoint.url) {
+                    if (Object.prototype.hasOwnProperty.call(endpoint, 'remoteModels')) {
+                        this._hasPersistedRemoteModels = true;
+                    }
+
                     this.endpoints.set(name, {
                         name,
                         url: endpoint.url || '',
                         key: endpoint.key || '',
                         models: Array.isArray(endpoint.models) ? endpoint.models : [],
-                        remoteModels: Array.isArray(endpoint.remoteModels) ? endpoint.remoteModels : [],
+                        remoteModels: [],
                         extraParams: endpoint.extraParams || {}
                     });
                 }
@@ -110,7 +119,6 @@ class EndpointManager {
                 url: endpoint.url,
                 key: endpoint.key,
                 models: endpoint.models,
-                remoteModels: endpoint.remoteModels,
                 extraParams: endpoint.extraParams
             };
         }
@@ -502,7 +510,6 @@ class EndpointManager {
         const responseBody = await response.json();
         const modelList = this._extractModelsFromResponse(responseBody);
         endpoint.remoteModels = modelList;
-        this._saveToSettings();
 
         return {
             success: true,

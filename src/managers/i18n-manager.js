@@ -101,8 +101,7 @@ class I18nManager {
 
       // If no language file and translator exists, try translating messages
       if (this.translator) {
-        await this.translateMessages(lang);
-        return true;
+        return await this.translateMessages(lang);
       }
 
       return false;
@@ -246,6 +245,8 @@ class I18nManager {
       }
 
       this.currentLanguage = lang;
+      this.mod.settings.interfaceLanguage = lang;
+      this.mod.saveSettings();
       return true;
     } else {
       this.mod.log(this.t('translationFailed'));

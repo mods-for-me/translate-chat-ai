@@ -19,12 +19,42 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 ## 说明
 
 *   **Google 翻译**：
-    *   插件内置 Google 翻译，开箱即用，无需任何配置。
+    *   插件内置 Google 翻译。
 
 *   **AI 翻译接口**：
     *   支持添加兼容 OpenAI 格式的 API 接口。
     *   可使用 ChatGPT, Gemini, DeepSeek等Ai模型接口。
     *   需要自行获取 API 密钥并通过命令添加。
+
+*   **上下文参考翻译**：
+    *   **功能说明**：使用 AI 模型时可开启此功能。插件会将最近的聊天历史、当前发言人、频道信息等上下文信息一并发送给 AI，让模型结合对话背景进行翻译，从而获得更自然、更准确的译文。
+    
+    *   **使用示例**：
+        
+        假设俄语玩家在英文服务器的队伍频道中看到如下对话：
+        ```
+        [Aria]: Kael said he can heal for RK-9
+        [Mira]: sounds good, we still need one healer
+        [Aria]: invite him  ← 待翻译
+        ```
+        
+        开启上下文参考后，AI 收到的提示词类似：
+        ```text
+        [Context: TERA in-game chat window]
+        [Plugin user: Владимир]
+        [Channel: Party]
+        [Recent Chat History]
+        [Aria]: Kael said he can heal for RK-9
+        [Mira]: sounds good, we still need one healer
+
+        [Translate Current Message]
+        Sender: Aria
+        Current message: invite him
+        ```
+
+    *   **使用注意事项**：
+        - 上下文消息数量越多，消耗的输入 token 越高
+        - 该功能仅在使用 AI 模型时有效，Google 翻译不支持上下文参考
 
 *   **本地缓存**：
     *   缓存已翻译的内容到本地，相同内容无需重复请求 API。
@@ -35,7 +65,7 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 *   **图形界面 (GUI)**：
     *   输入 `/8 translate` 即可打开图形设置界面。
     *   可在界面中切换翻译引擎、设置语言、管理缓存等。
-    *   界面支持多语言显示。
+    *   界面语言支持下列所有语言。`（此功能需配置AI模型，命令：/8 translate interface <语言代码>）`
 
 ### 支持的语言代码
 `am, ar, az, be, bg, bn, ca, cs, da, de, el, en, es, et, eu, fa, fi, fr, gu, he, hi, hr, hu, hy, is, it, ja, ka, kn, ko, ku, lo, lt, lv, ml, mr, ms, nl, no, or, pa, pl, pt, ro, ru, sk, sl, sq, sr, sv, ta, te, th, tl, tr, uk, ur, vi, yo, zh, zh-TW, auto`
@@ -72,17 +102,10 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 输入 `/8 translate` 打开图形界面，在 **Receive Settings** (接收设置) 或 **Send Settings** (发送设置) 中，将 **Translation Provider** 选择为您刚才添加的接口 (如 `mygpt`)，然后点击 **获取远程模型列表** 按钮，插件会自动从远程 API 拉取可用模型供您选择。
 
 ### 3. 无法获取时的备用方案
-如果在 GUI 中无法成功获取远程模型列表，可以通过命令手动获取或设置模型。
+如果在 GUI 中无法成功获取远程模型列表，可以通过命令手动设置模型。
 
-**通过命令获取远程模型：**
-格式：`/8 translate endpoint fetch-models <名称>`
-```bash
-/8 translate endpoint fetch-models mygpt
+
 ```
-
-**手动填写模型列表：**
-格式：`/8 translate endpoint models <名称> <模型列表>`
-```bash
 /8 translate endpoint models mygpt gpt-4o-mini,gpt-3.5-turbo
 ```
 
@@ -90,17 +113,53 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 
 ## API接口供应商
 
-### OpenRouter (推荐)
+### DeepSeek V4 (推荐)
 
-[OpenRouter](https://openrouter.ai/) 提供多种免费和付费模型。累计购买过 $10 积分的用户可享受每个免费模型每天 1000 次调用（未充值用户每天 50 次），付费模型按使用量另外计费。
+[DeepSeek](https://platform.deepseek.com/) 官方 API 支持自动前缀缓存。首次请求按普通输入价格计费；缓存建立后，命中的输入内容会按更低的缓存价格计费。缓存通常会在几秒内建立，长时间未使用后会自动清理，一般为几小时到几天。
+
+以官方价格计算，deepseek-v4-flash 缓存命中输入价比非命中低约 98%，deepseek-v4-pro 低约 99.2%。插件已针对该机制优化，使用 DeepSeek V4 模型时可触发前缀缓存，从而极大降低翻译成本。
+
+测试消息示例：
+- 测试条件：插件关闭上下文参考、关闭模型思考
+- 翻译方向：英文 -> 俄文
+- 示例 1：`Where you at?`
+  - `deepseek-v4-flash` 译文：`Ты где?`，缓存命中后约 `30.3 万条 / $1`
+  - `deepseek-v4-pro` 译文：`Где ты?`，缓存命中后约 `10.4 万条 / $1`
+- 示例 2：`What are you doing right now?`
+  - `deepseek-v4-flash` 译文：`Чем ты сейчас занимаешься?`，缓存命中后约 `19.5 万条 / $1`
+  - `deepseek-v4-pro` 译文：`Чем сейчас занят?`，缓存命中后约 `7.9 万条 / $1`
+- 示例 3：`You haven't been online for a long time.`
+  - `deepseek-v4-flash` 译文：`Давно тебя не было в игре.`，缓存命中后约 `16.4 万条 / $1`
+  - `deepseek-v4-pro` 译文：`Тебя давно не было в сети.`，缓存命中后约 `6.0 万条 / $1`
+
+原文越长、译文越长，输入 tokens 和输出 tokens 都会增加。
+
+| 模型 | 无命中缓存 $1 约可翻译 | 命中缓存后 $1 约可翻译 |
+| :--- | :--- | :--- |
+| `deepseek-v4-flash（关闭思考）` | 约 `4.2-4.8 万条` | 约 `16.4-30.3 万条` |
+| `deepseek-v4-pro（关闭思考）` | 约 `1.39-1.54 万条` | 约 `6.0-10.4 万条` |
+| `deepseek-v4-flash（默认思考）` | 约 `1.1-1.5 万条` | 约 `1.3-2.1 万条` |
+| `deepseek-v4-pro（默认思考）` | 约 `0.22-0.44 万条` | 约 `0.26-0.57 万条` |
+
+> 上表的翻译条目估算是以示例的三条聊天消息实测 token 数和 DeepSeek V4 官方价格计算，仅供参考。实际可翻译条数会受原文长度、译文长度、缓存命中情况、是否开启思考、是否开启上下文参考影响。开启上下文参考会额外携带历史聊天内容，输入 tokens 会明显增加。
+>
+> DeepSeek V4 默认开启思考。开启模型思考时，翻译效果可能会更好，但会产生 reasoning tokens，翻译费用和耗时都会增加。关闭模型思考时，费用和耗时更低，1秒内返回译文。
+>
+> 切换思考模型：在 GUI 中选择 `deepseek-v4` 模型后，接收模型、发送模型和回退模型后面会显示 `思考` 文本。点击该文本即可分别切换接收、发送和回退方向的思考模式；绿色表示默认思考，普通灰色表示关闭思考。
+
+**配置示例：**
+```bash
+/8 translate endpoint add deepseek https://api.deepseek.com/v1 sk-api-key
+```
+
+### OpenRouter
+
+[OpenRouter](https://openrouter.ai/) 提供多种免费和付费模型。累计购买过 $10 的用户可享受免费模型每分钟20次，每天1000 次调用，付费模型按使用量另外计费。
 
 **配置示例：**
 ```bash
 /8 translate endpoint add openrouter https://openrouter.ai/api/v1 sk-api-key
 ```
-添加后，在 GUI 界面中选择 `openrouter` 接口并点击 **获取远程模型列表** 按钮即可获取可用模型。
-
-> 💡 **获取免费模型**：访问 [OpenRouter Models](https://openrouter.ai/models) 页面，搜索 `free` 即可查看所有可用的免费模型。如果无法通过 GUI 获取模型列表，也可以用 `translate endpoint models` 手动补充，作为备用方案。
 
 ### Google Gemini
 
@@ -108,14 +167,13 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 ```bash
 /8 translate endpoint add gemini https://generativelanguage.googleapis.com/v1beta/openai api-key
 ```
-添加后，在 GUI 界面中选择 `gemini` 接口并点击 **获取远程模型列表** 按钮即可获取可用模型。
 
 > ⚠️ **注意**：Gemini 的接口地址与标准 OpenAI 格式不同，基础路径为 `https://generativelanguage.googleapis.com/v1beta/openai`。
 
 ---
 ## 界面预览
 
-![Interface Preview](https://i.imgur.com/c8KcL8d.jpeg)
+![Interface Preview](https://i.imgur.com/Okeqild.jpeg)
 
 ---
 
@@ -135,6 +193,11 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 | `/8 translate config sourceLang <代码>` | 设置源语言 (默认 `auto`) |
 | `/8 translate config targetLang <代码>` | 设置接收目标语言 (如 `zh`) |
 | `/8 translate config sendLang <代码>` | 设置发送目标语言 (如 `en`) |
+| `/8 translate config thinkingReceiveMode <off/default>` | 设置接收端思考模式，当前仅对 `deepseek-v4` 模型自动生效 |
+| `/8 translate config thinkingSendMode <off/default>` | 设置发送端思考模式，当前仅对 `deepseek-v4` 模型自动生效 |
+| `/8 translate config thinkingFallbackMode <off/default>` | 设置回退思考模式，当前仅对 `deepseek-v4` 模型自动生效 |
+| `/8 translate config contextReceiveMaxMessages <off\|0-100\|unlimited>` | 设置接收端上下文数量 (`off`/`关闭`/`0` 表示关闭接收端上下文，`unlimited`/`无限` 表示不限制) |
+| `/8 translate config contextSendMaxMessages <off\|0-100\|unlimited>` | 设置发送端上下文数量 (`off`/`关闭`/`0` 表示关闭发送端上下文，`unlimited`/`无限` 表示不限制) |
 | `/8 translate config interfaceLanguage <代码>` | 设置界面显示语言 |
 | `/8 translate interface list` | 列出支持的界面语言 |
 | `/8 translate interface <代码>` | 切换界面语言快捷命令 |
