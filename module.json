@@ -9,6 +9,6 @@
         "settingsFile": "config.json",
         "settingsMigrator": "src/setting_migration.js"
     },
-    "servers": ["https://raw.githubusercontent.com/minor-fun/translate-chat-ai/master/"],
+    "servers": ["https://raw.githubusercontent.com/mods-for-me/translate-chat-ai/master/"],
     "disableAutoUpdate": false
 }

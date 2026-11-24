@@ -6,7 +6,7 @@
         "lib/language-detector/lib/LanguageDetect.js": "6cd52580ad3c31b599fac78cd0ea9be0ea6c2ff439c90e9e19aa355a28a83ff0",
         "lib/language-detector/lib/eld.js": "58cd8d4a777a8cd1744b5ce89b96d2b34e088ea5fca93b03d09039475a4c3e36",
         "lib/language-detector/package.json": "d7c18e3dc635e5140d3cee7bacb38b222ea02a9b58099f30c0b3d5cc5960a9cb",
-        "module.json": "eb40e536a552e880c785890ffcc6e93a900409fdb27ea6e8cbb64745430be949",
+        "module.json": "99199647b06df4f0d9db264c6d3cf287ae693d7ace6ede3f8151179f69ecd68f",
         "package.json": "32a0cdf1a4aa707d2977c7fedb112a84797a0be3c8d75f6d9f4709ea65f9eb77",
         "src/command.js": "7aa1f8f0b8b0c15b52f6666bd64302d2116331732d91518ceb864e0b4fb61cad",
         "src/core/chat-hooks.js": "b48c5b1977af71eac158d1505995fb35fcdf48cbac77ceefbcb02be37c946131",
