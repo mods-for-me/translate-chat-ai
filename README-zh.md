@@ -1,6 +1,6 @@
 # TERA Translate Chat AI
 
-TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，可独立配置接收和发送的翻译引擎。
+TERA 聊天翻译插件。支持 Google 翻译（默认）、B 站、微软、Lara、阿里网页、Yandex、豆包网页和自定义 AI，可独立配置接收、发送和备用接口。
 
 [English](README.md) | [简体中文](README-zh.md)
 
@@ -19,7 +19,11 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 ## 说明
 
 *   **Google 翻译**：
-    *   插件内置 Google 翻译。
+    *   默认使用 Google，沿用现有 GTX／Dict 接口。
+
+*   **内置免费接口**：
+    *   可直接选择 B 站、微软、Lara、阿里网页、Yandex、豆包网页，无需添加密钥。
+    *   B 站提供三个固定模型；其他免费接口直接选择即可。
 
 *   **AI 翻译接口**：
     *   支持添加兼容 OpenAI 格式的 API 接口。
@@ -54,7 +58,7 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 
     *   **使用注意事项**：
         - 上下文消息数量越多，消耗的输入 token 越高
-        - 该功能仅在使用 AI 模型时有效，Google 翻译不支持上下文参考
+        - 该功能仅在使用自定义 AI 和 B 站模型时有效，其他内置接口只发送当前原文
 
 *   **本地缓存**：
     *   缓存已翻译的内容到本地，相同内容无需重复请求 API。
@@ -65,10 +69,17 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 *   **图形界面 (GUI)**：
     *   输入 `/8 translate` 即可打开图形设置界面。
     *   可在界面中切换翻译引擎、设置语言、管理缓存等。
-    *   界面语言支持下列所有语言。`（此功能需配置AI模型，命令：/8 translate interface <语言代码>）`
+    *   接收、发送、备用设置各显示当前接口／模型，点击 **[选择接口]** 进入共用二级页。内置接口与自定义 AI 分区，每页最多 20 个选项。
+    *   浏览、返回和关闭不改变选择；点击接口／模型才保存，保存失败会恢复原选择并留在选择页报错。
+    *   内置7种界面语言：英语（`en`）、简体中文（`zh-Hans`）、繁体中文（`zh-Hant`）、德语（`de`）、西班牙语（`es`）、法语（`fr`）、俄语（`ru`）。
+    *   通过 `/8 translate interface <语言代码>` 切换，读取本地内置语言文件，不需要配置翻译接口。
 
-### 支持的语言代码
-`am, ar, az, be, bg, bn, ca, cs, da, de, el, en, es, et, eu, fa, fi, fr, gu, he, hi, hr, hu, hy, is, it, ja, ka, kn, ko, ku, lo, lt, lv, ml, mr, ms, nl, no, or, pa, pl, pt, ro, ru, sk, sl, sq, sr, sv, ta, te, th, tl, tr, uk, ur, vi, yo, zh, zh-TW, auto`
+### 聊天翻译支持的语言代码
+`am, ar, az, be, bg, bn, ca, cs, da, de, el, en, es, et, eu, fa, fi, fr, gu, he, hi, hr, hu, hy, is, it, ja, ka, kn, ko, ku, lo, lt, lv, ml, mr, ms, nl, no, or, pa, pl, pt, ro, ru, sk, sl, sq, sr, sv, ta, te, th, tl, tr, uk, ur, vi, yo, zh-Hans, zh-Hant, auto`
+
+中文统一使用 BCP 47 文字标签：`zh-Hans` 表示简体，`zh-Hant` 表示繁体。已有的 `zh` / `zh-TW` 配置和缓存键会自动迁移，旧命令仍可使用这两个别名。简繁中文之间仍跳过翻译，不增加简繁转换功能；Google 请求会映射成它原有的 `zh` / `zh-TW` 参数。
+
+语言检测内置 [ELD 2.1.1](https://www.npmjs.com/package/eld/v/2.1.1) 的 medium M60 数据库，同步加载、离线运行。来源、许可证和构建方式见[内置检测器说明](lib/language-detector/README.md)。
 
 ---
 
@@ -77,6 +88,20 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 1.  **使用**：进入游戏后插件自动运行，默认使用 Google 翻译。
 2.  **设置**：
     *   输入 `/8 translate` 打开设置界面。
+
+### 内置接口的语言规则
+
+界面、配置和缓存使用上述插件语言代码，只有请求参数按各接口要求转换。各服务支持范围不同，未知代码继续透传；请求失败或已知目标不支持时，按当前备用设置处理。
+
+| 接口 | 中文请求代码 | 其他映射／已知目标限制 |
+|---|---|---|
+| 微软 | `zh-Hans`／`zh-Hant` | `no→nb`、`tl→fil`、`sr→sr-Cyrl` |
+| Lara | `zh-CN`／`zh-TW` | `no→nb-NO`；`ku`、`sr` 目标直接走备用 |
+| 阿里网页 | `zh`／`zh-tw` | 其他代码透传；网页目录不代表翻译请求全部可用 |
+| Yandex | 简体 `zh`；繁体源按 `zh` | `zh-Hant`、`ku`、`or`、`yo` 目标不支持 |
+| 豆包网页 | `zh`／`zh-hant` | 服务自动识别源语言；`be/eu/is/ku/or` 目标直接走备用，其他目标代码透传 |
+
+主接口整次翻译最多 90 秒，备用最多 60 秒；初始化、内部请求和完整响应读取共用当前接口的预算。整条任务从实际开始执行时计总时限 160 秒，排队等待不计入。主接口失败或超时后只切一次备用，并保留消息的队列位置；任务完成后立即释放位置，主动取消或总时限耗尽时不再启动备用。免费服务的可用范围和限流会变化，建议配置备用接口。
 
 ### 语言设置
 *   **源语言 (Source Language)**: 消息发送者的语言。通常保留默认值 `auto` (自动检测)。
@@ -99,7 +124,7 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 *注意：API 地址通常以 `/v1` 结尾，不需要包含 `/chat/completions`（即使包含也会被自动去除）。*
 
 ### 2. 在 GUI 界面中选择接口并获取模型
-输入 `/8 translate` 打开图形界面，在 **Receive Settings** (接收设置) 或 **Send Settings** (发送设置) 中，将 **Translation Provider** 选择为您刚才添加的接口 (如 `mygpt`)，然后点击 **获取远程模型列表** 按钮，插件会自动从远程 API 拉取可用模型供您选择。
+输入 `/8 translate`，在接收、发送或备用设置中点击 **[选择接口]**。自定义 AI 区可直接选择该方向当前模型或首个模型，也可进入模型页，点击 **获取模型列表** 读取可用模型。模型页使用 **[返回接口列表]** 返回；选中模型后才保存并回到主界面。
 
 ### 3. 无法获取时的备用方案
 如果在 GUI 中无法成功获取远程模型列表，可以通过命令手动设置模型。
@@ -191,16 +216,16 @@ TERA 聊天翻译插件。支持 Google 翻译(默认)和自定义 AI 接口，�
 | `/8 translate config enabled <true/false>` | 开启/关闭插件 (别名: `on/off`) |
 | `/8 translate config sendMode <true/false>` | 开启/关闭发送翻译模式 |
 | `/8 translate config sourceLang <代码>` | 设置源语言 (默认 `auto`) |
-| `/8 translate config targetLang <代码>` | 设置接收目标语言 (如 `zh`) |
+| `/8 translate config targetLang <代码>` | 设置接收目标语言 (如 `zh-Hans`) |
 | `/8 translate config sendLang <代码>` | 设置发送目标语言 (如 `en`) |
 | `/8 translate config thinkingReceiveMode <off/default>` | 设置接收端思考模式，当前仅对 `deepseek-v4` 模型自动生效 |
 | `/8 translate config thinkingSendMode <off/default>` | 设置发送端思考模式，当前仅对 `deepseek-v4` 模型自动生效 |
 | `/8 translate config thinkingFallbackMode <off/default>` | 设置回退思考模式，当前仅对 `deepseek-v4` 模型自动生效 |
 | `/8 translate config contextReceiveMaxMessages <off\|0-100\|unlimited>` | 设置接收端上下文数量 (`off`/`关闭`/`0` 表示关闭接收端上下文，`unlimited`/`无限` 表示不限制) |
 | `/8 translate config contextSendMaxMessages <off\|0-100\|unlimited>` | 设置发送端上下文数量 (`off`/`关闭`/`0` 表示关闭发送端上下文，`unlimited`/`无限` 表示不限制) |
-| `/8 translate config interfaceLanguage <代码>` | 设置界面显示语言 |
-| `/8 translate interface list` | 列出支持的界面语言 |
-| `/8 translate interface <代码>` | 切换界面语言快捷命令 |
+| `/8 translate config interfaceLanguage <代码>` | 设置内置界面语言 |
+| `/8 translate interface list` | 列出7种内置界面语言 |
+| `/8 translate interface <代码>` | 切换界面语言，不需要翻译接口 |
 
 ### 接口管理命令
 | 命令 | 说明 |

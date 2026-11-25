@@ -1,6 +1,8 @@
 /* eslint-disable no-case-declarations */
 "use strict";
 
+const { SUPPORTED_INTERFACE_LANGUAGES: GUI_LANGS } = require('./managers/i18n-manager');
+
 // Hook settings
 const HOOK_SETTINGS = Object.freeze({
     "LAST": { "order": 100010 },
@@ -33,11 +35,10 @@ const COLORS = {
 };
 
 // Common options
-const COMMON_LANGS = ['en', 'zh', 'zh-TW', 'ko', 'ja', 'ru', 'es', 'pt', 'fr', 'de', 'it'];
+const COMMON_LANGS = ['en', 'zh-Hans', 'zh-Hant', 'ko', 'ja', 'ru', 'es', 'pt', 'fr', 'de', 'it'];
 
-// Supported languages for translation interface
-const GUI_LANGS = Object.freeze(['en', 'zh', 'zh-TW', 'de', 'es', 'fr', 'ru']);
 const MODELS_PER_PAGE = 50;
+const ENDPOINTS_PER_PAGE = 20;
 const MAIN_PAGE_SIZE = {
     section: "+24",
     body: "+20",
@@ -99,7 +100,7 @@ class Gui {
         try {
             array.forEach(data => {
                 if (data.command)
-                    body += `<a href="admincommand:/@${data.command};" style="text-decoration:none">${data.text}</a>`;
+                    body += `<a href="admincommand:/@${this._escapeText(data.command)};" style="text-decoration:none">${data.text}</a>`;
                 else if (!data.command)
                     body += `${data.text}`;
                 else
@@ -137,6 +138,9 @@ class Gui {
                 break;
             case "models":
                 tmpData.push(...this._buildModelPage(options.direction, pageNumber, options));
+                break;
+            case "endpoints":
+                tmpData.push(...this._buildEndpointPage(options.direction, pageNumber, options));
                 break;
             case "donate":
                 tmpData.push(...this._buildDonatePage());
@@ -279,76 +283,22 @@ class Gui {
             ? endpointManager.getSendEndpointInfo()
             : endpointManager.getReceiveEndpointInfo();
 
-        if (endpointInfo.isGoogle) {
-            return 'Google';
-        }
-
-        return endpointInfo.model || endpointInfo.endpoint?.name || 'unknown';
+        const t = this.i18n.t.bind(this.i18n);
+        const name = endpointManager.getEndpointDisplayName(endpointInfo.endpoint || 'google', t);
+        return endpointInfo.model ? `${name} · ${endpointInfo.model}` : name;
     }
 
     _buildEndpointManager() {
         const t = this.i18n.t.bind(this.i18n);
         const endpointManager = this.translator.getEndpointManager();
-        const endpoints = endpointManager.listEndpoints();
         const receiveConfig = endpointManager.getReceiveConfig();
         const sendConfig = endpointManager.getSendConfig();
         const fallbackConfig = endpointManager.getFallbackConfig();
 
         const result = [
-            this._createSectionHeader(t('endpointListTitle')),
-            ...this._createBreak()
-        ];
-
-        // Configured endpoints list
-        result.push(
-            this._createIndent(1),
-            this._createInfoText(`${t('configuredEndpoints')}:`, COLORS.purple, MAIN_PAGE_SIZE.small),
-            ...this._createBreak()
-        );
-
-        if (endpoints.length === 0) {
-            result.push(
-                this._createIndent(1),
-                this._createInfoText(t('noEndpoints'), COLORS.gray, MAIN_PAGE_SIZE.small),
-                ...this._createBreak()
-            );
-        } else {
-            for (const ep of endpoints) {
-                // Mask URL for display (show domain only)
-                let maskedUrl = ep.url;
-                try {
-                    const urlObj = new URL(ep.url);
-                    maskedUrl = urlObj.hostname;
-                } catch (e) {
-                    maskedUrl = ep.url.substring(0, 30) + (ep.url.length > 30 ? '...' : '');
-                }
-
-                const modelCount = ep.models.length;
-                const maskedKey = endpointManager.maskKey(ep.key);
-                result.push(
-                    this._createIndent(2),
-                    { "text": `<font color="${COLORS.cyan}" size="+22">• ${ep.name}</font>` },
-                    this._createInfoText(` (${maskedUrl})`, COLORS.gray),
-                    { "text": "&nbsp;&nbsp;" },
-                    {
-                        "text": `<font color="${COLORS.red}" size="+18">[${t('deleteEndpoint')}]</font>`,
-                        "command": `${this.cmd} endpoint delete ${ep.name};${this.cmd} gui`
-                    },
-                    ...this._createBreak(),
-                    this._createIndent(3),
-                    this._createInfoText(`${t('endpointKey')}: ${maskedKey}`, COLORS.orange),
-                    { "text": "&nbsp;&nbsp;" },
-                    this._createInfoText(`${modelCount} ${t('models')}`, COLORS.white),
-                    ...this._createBreak()
-                );
-            }
-        }
-
-        // Endpoint selection section header
-        result.push(
             this._createSectionHeader(t('endpointSettings')),
             ...this._createBreak()
-        );
+        ];
 
         // Receive endpoint
         result.push(...this._buildDirectionEndpoint('receive', receiveConfig, endpointManager, t));
@@ -363,21 +313,21 @@ class Gui {
     }
 
     _buildDirectionEndpoint(direction, config, endpointManager, t) {
-        const { modelLabelKey } = this._getDirectionMeta(direction);
+        const { labelKey } = this._getDirectionMeta(direction);
         const currentModel = this._getMainPageModel(config, endpointManager, t);
 
         const result = [
             this._createIndent(1),
-            this._createInfoText(`${t(modelLabelKey)}: `, COLORS.purple, MAIN_PAGE_SIZE.modelLabel),
+            this._createInfoText(`${t(labelKey)}: `, COLORS.purple, MAIN_PAGE_SIZE.modelLabel),
             this._createInfoText(currentModel, currentModel === t('noModels') ? COLORS.gray : COLORS.cyan, MAIN_PAGE_SIZE.modelValue),
             { "text": "&nbsp;" },
             {
-                "text": `<font color="${COLORS.blue}" size="${MAIN_PAGE_SIZE.action}">[${t('configureModel')}]</font>`,
-                "command": `${this.cmd} gui models ${direction} ${config.endpoint} 1 local`
+                "text": `<font color="${COLORS.blue}" size="${MAIN_PAGE_SIZE.action}">[${t('selectEndpoint')}]</font>`,
+                "command": `${this.cmd} gui endpoints ${direction} 1`
             }
         ];
 
-        if (this._isDeepSeekV4Model(currentModel)) {
+        if (this._isDeepSeekV4Model(this._getCurrentModel(config, endpointManager))) {
             const { modeKey, commandKey } = this._getThinkingMeta(direction);
             const thinking = this.translator.getThinkingConfig();
             const mode = thinking[modeKey] || 'off';
@@ -405,6 +355,112 @@ class Gui {
         return result;
     }
 
+    _getEndpointSelectionItems(config, endpointManager) {
+        const endpoints = [{ name: 'google', builtin: true, models: [] }, ...endpointManager.listEndpoints()];
+        const currentEndpointName = endpointManager.getEndpoint(config.endpoint)?.name || config.endpoint;
+        const items = [];
+        for (const endpoint of endpoints.filter(item => item.builtin).concat(endpoints.filter(item => !item.builtin))) {
+            if (!endpointManager.supportsModels(endpoint.name)) {
+                items.push({ endpoint, model: '' });
+            } else if (endpoint.builtin) {
+                for (const model of endpoint.models) items.push({ endpoint, model });
+            } else {
+                const model = currentEndpointName === endpoint.name
+                    ? this._getCurrentModel(config, endpointManager)
+                    : (endpoint.models[0] || '');
+                items.push({ endpoint, model });
+            }
+        }
+        return items;
+    }
+
+    _buildEndpointPage(direction, pageNumber, options = {}) {
+        const t = this.i18n.t.bind(this.i18n);
+        const endpointManager = this.translator.getEndpointManager();
+        const normalizedDirection = ['receive', 'send', 'fallback'].includes(direction) ? direction : 'receive';
+        const { labelKey } = this._getDirectionMeta(normalizedDirection);
+        const config = this._getDirectionConfig(normalizedDirection, endpointManager);
+        const currentEndpointName = endpointManager.getEndpoint(config.endpoint)?.name || config.endpoint;
+        const items = this._getEndpointSelectionItems(config, endpointManager);
+        const { safePage, totalPages, pageItems } = this._paginateItems(items, pageNumber, ENDPOINTS_PER_PAGE);
+        const result = [
+            this._createSectionHeader(`${t('endpointSelectTitle')} - ${t(labelKey)}`, MODEL_PAGE_SIZE.title),
+            ...this._createBreak(),
+            this._createIndent(1),
+            this._createPageButton(t('backToSettings'), true, `${this.cmd} gui`),
+            ...this._createBreak(),
+            this._createIndent(1),
+            this._createInfoText(t('pageInfo', safePage, totalPages), COLORS.gray, MODEL_PAGE_SIZE.small),
+            { "text": "&nbsp;" },
+            this._createPageButton(t('prevPage'), safePage > 1, `${this.cmd} gui endpoints ${normalizedDirection} ${safePage - 1}`),
+            { "text": "&nbsp;" },
+            this._createPageButton(t('nextPage'), safePage < totalPages, `${this.cmd} gui endpoints ${normalizedDirection} ${safePage + 1}`)
+        ];
+
+        if (options.errorMessage) {
+            result.push(...this._createBreak(), this._createIndent(1), this._createInfoText(options.errorMessage, COLORS.red, MODEL_PAGE_SIZE.text));
+        }
+
+        let group;
+        for (const { endpoint, model } of pageItems) {
+            if (group !== !!endpoint.builtin) {
+                group = !!endpoint.builtin;
+                result.push(...this._createBreak(2), this._createSectionHeader(t(group ? 'builtinInterfaces' : 'customAiInterfaces'), MODEL_PAGE_SIZE.title));
+            }
+
+            const name = endpointManager.getEndpointDisplayName(endpoint.name, t);
+            const supportsModels = endpointManager.supportsModels(endpoint.name);
+            const isCurrent = currentEndpointName === endpoint.name && (!supportsModels || this._getCurrentModel(config, endpointManager) === model);
+            const canSelect = (!supportsModels || !!model) && this._canUseInCommand(endpoint.name, true) && this._canUseInCommand(model);
+            result.push(
+                ...this._createBreak(),
+                this._createIndent(1),
+                this._createInfoText(model ? `${name} · ${model}` : name, COLORS.cyan, MODEL_PAGE_SIZE.text),
+                { "text": "&nbsp;" }
+            );
+            if (isCurrent) {
+                result.push(this._createInfoText(`[${t('currentSelection')}]`, COLORS.green, MODEL_PAGE_SIZE.button));
+            } else if (canSelect) {
+                result.push(this._createPageButton(t('selectEndpoint'), true,
+                    `${this.cmd} gui select ${normalizedDirection} ${safePage} ${endpoint.name}${model ? ` ${model}` : ''}`));
+            }
+
+            if (!endpoint.builtin) {
+                let domain;
+                try {
+                    domain = new URL(endpoint.url).hostname;
+                } catch (e) {
+                    domain = String(endpoint.url || '').slice(0, 30);
+                }
+                const canManage = this._canUseInCommand(endpoint.name, true);
+                result.push(
+                    { "text": "&nbsp;" },
+                    this._createPageButton(t('configureModel'), canManage, `${this.cmd} gui models ${normalizedDirection} ${endpoint.name} 1 local`),
+                    { "text": "&nbsp;" },
+                    canManage ? {
+                        "text": `<font color="${COLORS.red}" size="${MODEL_PAGE_SIZE.small}">[${t('deleteEndpoint')}]</font>`,
+                        "command": `${this.cmd} endpoint delete ${endpoint.name};${this.cmd} gui endpoints ${normalizedDirection} ${safePage}`
+                    } : this._createInfoText(`[${t('deleteEndpoint')}]`, COLORS.gray, MODEL_PAGE_SIZE.small),
+                    ...this._createBreak(),
+                    this._createIndent(2),
+                    this._createInfoText(`${domain} | ${t('endpointKey')}: ${endpointManager.maskKey(endpoint.key)} | ${endpoint.models.length} ${t('models')}`, COLORS.gray, MODEL_PAGE_SIZE.small)
+                );
+            }
+        }
+
+        if (!items.some(item => !item.endpoint.builtin)) {
+            result.push(...this._createBreak(2), this._createSectionHeader(t('customAiInterfaces'), MODEL_PAGE_SIZE.title),
+                ...this._createBreak(), this._createIndent(1), this._createInfoText(t('noEndpoints'), COLORS.gray, MODEL_PAGE_SIZE.text));
+        }
+        result.push(...this._createBreak(2));
+        return result;
+    }
+
+    _getEndpointSelectionPage(endpointName, config, endpointManager) {
+        const index = this._getEndpointSelectionItems(config, endpointManager).findIndex(item => item.endpoint.name === endpointName);
+        return index < 0 ? 1 : Math.floor(index / ENDPOINTS_PER_PAGE) + 1;
+    }
+
     _getThinkingMeta(direction) {
         if (direction === 'send') {
             return { modeKey: 'sendMode', commandKey: 'thinkingSendMode' };
@@ -423,18 +479,25 @@ class Gui {
         const t = this.i18n.t.bind(this.i18n);
         const endpointManager = this.translator.getEndpointManager();
         const normalizedDirection = ['receive', 'send', 'fallback'].includes(direction) ? direction : 'receive';
-        const { labelKey, modelLabelKey, commandPrefix } = this._getDirectionMeta(normalizedDirection);
+        const { labelKey, modelLabelKey } = this._getDirectionMeta(normalizedDirection);
         const config = this._getDirectionConfig(normalizedDirection, endpointManager);
         const selectedEndpointName = this._resolveModelPageEndpoint(options.endpointName, config, endpointManager);
         const endpoint = selectedEndpointName === 'google' ? null : endpointManager.getEndpoint(selectedEndpointName);
-        const currentEndpointName = config.endpoint === 'google' ? 'Google' : config.endpoint;
+        const currentEndpointName = endpointManager.getEndpointDisplayName(config.endpoint, t);
+        const selectedEndpointLabel = endpointManager.getEndpointDisplayName(selectedEndpointName, t);
         const currentModel = this._getCurrentModel(config, endpointManager);
-        const tab = options.tab === 'remote' ? 'remote' : 'local';
+        const supportsModels = endpointManager.supportsModels(selectedEndpointName);
+        const isCurrentEndpoint = (endpointManager.getEndpoint(config.endpoint)?.name || config.endpoint) === selectedEndpointName;
+        const selectionPage = this._getEndpointSelectionPage(selectedEndpointName, config, endpointManager);
+        const tab = supportsModels && !endpoint?.builtin && options.tab === 'remote' ? 'remote' : 'local';
         const localModels = endpoint ? endpoint.models : [];
-        const remoteModels = endpoint ? this.translator.getEndpointRemoteModels(selectedEndpointName) : [];
+        const remoteModels = supportsModels && endpoint && !endpoint.builtin ? this.translator.getEndpointRemoteModels(selectedEndpointName) : [];
 
         const result = [
-            this._createSectionHeader(`${t('modelSettings')} - ${t(modelLabelKey)}`, MODEL_PAGE_SIZE.title),
+            this._createSectionHeader(`${t('modelSettings')} - ${selectedEndpointLabel}`, MODEL_PAGE_SIZE.title),
+            ...this._createBreak(),
+            this._createIndent(1),
+            this._createPageButton(t('backToEndpoints'), true, `${this.cmd} gui endpoints ${normalizedDirection} ${selectionPage}`),
             ...this._createBreak(),
             this._createIndent(1),
             this._createInfoText(`${t(labelKey)}: `, COLORS.gray, MODEL_PAGE_SIZE.text),
@@ -446,17 +509,23 @@ class Gui {
             ...this._createBreak()
         ];
 
-        result.push(...this._buildEndpointSwitcher(normalizedDirection, selectedEndpointName, endpointManager.listEndpoints(), tab));
-        result.push(...this._createBreak());
-        result.push(...this._buildModelTabs(normalizedDirection, selectedEndpointName, tab));
-
-        if (!endpoint) {
+        if (!supportsModels || !endpoint) {
             result.push(...this._createBreak(), this._createIndent(1), this._createInfoText(t('builtinEndpointNoModels'), COLORS.orange, MODEL_PAGE_SIZE.text));
             result.push(...this._createBreak(2), ...this._buildBottomNav());
             return result;
         }
 
-        if (config.model && localModels.length > 0 && !localModels.includes(config.model)) {
+        if (endpoint.builtin) {
+            result.push(
+                this._createIndent(1),
+                this._createInfoText(t('builtinEndpointReadOnly'), COLORS.gray, MODEL_PAGE_SIZE.small),
+                ...this._createBreak()
+            );
+        } else {
+            result.push(...this._buildModelTabs(normalizedDirection, selectedEndpointName, tab));
+        }
+
+        if (isCurrentEndpoint && config.model && localModels.length > 0 && !localModels.includes(config.model)) {
             result.push(
                 ...this._createBreak(),
                 this._createIndent(1),
@@ -469,9 +538,10 @@ class Gui {
                 direction: normalizedDirection,
                 endpointName: selectedEndpointName,
                 pageNumber,
-                commandPrefix,
-                currentModel,
-                models: localModels
+                selectionPage,
+                currentModel: isCurrentEndpoint ? currentModel : '',
+                models: localModels,
+                readOnly: !!endpoint.builtin
             }));
         } else {
             result.push(...this._buildRemoteModelPage({
@@ -487,54 +557,20 @@ class Gui {
         return result;
     }
 
-    _buildEndpointSwitcher(direction, selectedEndpointName, endpoints, tab) {
-        const result = [
-            this._createIndent(1),
-            this._createInfoText(`${this.i18n.t('endpointListTitle')}: `, COLORS.gray, MODEL_PAGE_SIZE.small),
-            ...this._createBreak(),
-            this._createIndent(2),
-            {
-                "text": `<font color="${selectedEndpointName === 'google' ? COLORS.green : COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[Google]</font>`,
-                "command": `${this._getDirectionCommandPrefix(direction)} google;${this.cmd} gui models ${direction} google 1 ${tab}`
-            },
-            { "text": "&nbsp;" }
-        ];
-
-        for (const endpoint of endpoints) {
-            result.push(
-                {
-                    "text": `<font color="${selectedEndpointName === endpoint.name ? COLORS.green : COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[${endpoint.name}]</font>`,
-                    "command": `${this._getDirectionCommandPrefix(direction)} ${endpoint.name};${this.cmd} gui models ${direction} ${endpoint.name} 1 ${tab}`
-                },
-                { "text": "&nbsp;" }
-            );
-        }
-
-        return result;
-    }
-
     _buildModelTabs(direction, endpointName, activeTab) {
         const t = this.i18n.t.bind(this.i18n);
+        const canManage = this._canUseInCommand(endpointName, true);
         return [
             this._createIndent(1),
-            {
-                "text": `<font color="${activeTab === 'local' ? COLORS.green : COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[${t('addedModels')}]</font>`,
-                "command": `${this.cmd} gui models ${direction} ${endpointName} 1 local`
-            },
+            activeTab === 'local'
+                ? this._createInfoText(`[${t('addedModels')}]`, COLORS.green, MODEL_PAGE_SIZE.button)
+                : this._createPageButton(t('addedModels'), canManage, `${this.cmd} gui models ${direction} ${endpointName} 1 local`),
             { "text": "&nbsp;" },
-            {
-                "text": `<font color="${activeTab === 'remote' ? COLORS.green : COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[${t('fetchModels')}]</font>`,
-                "command": `${this.cmd} gui models ${direction} ${endpointName} 1 fetch`
-            },
-            { "text": "&nbsp;" },
-            {
-                "text": `<font color="${COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[${t('backToSettings')}]</font>`,
-                "command": `${this.cmd} gui`
-            }
+            this._createPageButton(t('fetchModels'), canManage, `${this.cmd} gui models ${direction} ${endpointName} 1 fetch`)
         ];
     }
 
-    _buildLocalModelPage({ direction, endpointName, pageNumber, commandPrefix, currentModel, models }) {
+    _buildLocalModelPage({ direction, endpointName, pageNumber, selectionPage, currentModel, models, readOnly = false }) {
         const t = this.i18n.t.bind(this.i18n);
         const { safePage, totalPages, pageItems } = this._paginateItems(models, pageNumber);
         const result = [];
@@ -552,19 +588,20 @@ class Gui {
 
         for (const model of pageItems) {
             const isActiveModel = currentModel === model;
+            const canManage = this._canUseInCommand(endpointName, true) && this._canUseInCommand(model);
             result.push(
                 ...this._createBreak(),
-                this._createIndent(1),
-                {
+                this._createIndent(1)
+            );
+            if (!readOnly && canManage) {
+                result.push({
                     "text": `<font color="${COLORS.red}" size="${MODEL_PAGE_SIZE.small}">[${t('deleteEndpoint')}]</font>`,
                     "command": `${this.cmd} gui models ${direction} ${endpointName} ${safePage} remove ${model}`
-                },
-                { "text": "&nbsp;" },
-                {
-                    "text": `<font color="${isActiveModel ? COLORS.green : COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[${model}]</font>`,
-                    "command": `${commandPrefix} ${endpointName} ${model};${this.cmd} gui models ${direction} ${endpointName} ${safePage} local`
-                }
-            );
+                }, { "text": "&nbsp;" });
+            }
+            result.push(isActiveModel
+                ? this._createInfoText(`[${model}]`, COLORS.green, MODEL_PAGE_SIZE.button)
+                : this._createPageButton(model, canManage, `${this.cmd} gui select ${direction} ${selectionPage} ${endpointName} ${model}`));
         }
 
         return result;
@@ -589,15 +626,13 @@ class Gui {
 
         for (const model of pageItems) {
             const isAdded = localModelSet.has(model);
+            const canAdd = this._canUseInCommand(endpointName, true) && this._canUseInCommand(model);
             result.push(
                 ...this._createBreak(),
                 this._createIndent(1),
                 isAdded
                     ? this._createInfoText(`[${t('addedModel')}]`, COLORS.green, MODEL_PAGE_SIZE.small)
-                    : {
-                        "text": `<font color="${COLORS.blue}" size="${MODEL_PAGE_SIZE.small}">[${t('addModel')}]</font>`,
-                        "command": `${this.cmd} gui models ${direction} ${endpointName} ${safePage} add ${model}`
-                    },
+                    : this._createPageButton(t('addModel'), canAdd, `${this.cmd} gui models ${direction} ${endpointName} ${safePage} add ${model}`),
                 { "text": "&nbsp;" },
                 this._createInfoText(model, COLORS.white, MODEL_PAGE_SIZE.text)
             );
@@ -608,6 +643,7 @@ class Gui {
 
     _buildModelPageNav(direction, endpointName, pageNumber, totalPages, tab, includeLeadingBreak) {
         const t = this.i18n.t.bind(this.i18n);
+        const canBrowse = this._canUseInCommand(endpointName, true);
         const result = [];
 
         if (includeLeadingBreak) {
@@ -623,13 +659,13 @@ class Gui {
             { "text": "&nbsp;" },
             this._createPageButton(
                 t('prevPage'),
-                pageNumber > 1,
+                canBrowse && pageNumber > 1,
                 pageNumber > 1 ? `${this.cmd} gui models ${direction} ${endpointName} ${pageNumber - 1} ${tab}` : ''
             ),
             { "text": "&nbsp;" },
             this._createPageButton(
                 t('nextPage'),
-                pageNumber < totalPages,
+                canBrowse && pageNumber < totalPages,
                 pageNumber < totalPages ? `${this.cmd} gui models ${direction} ${endpointName} ${pageNumber + 1} ${tab}` : ''
             )
         );
@@ -649,10 +685,7 @@ class Gui {
                 : (direction === 'receive' ? 'receiveEndpoint' : 'sendEndpoint'),
             modelLabelKey: isFallback
                 ? 'fallbackModel'
-                : (direction === 'receive' ? 'receiveModel' : 'sendModel'),
-            commandPrefix: isFallback
-                ? `${this.cmd} endpoint fallback`
-                : `${this.cmd} endpoint ${direction}`
+                : (direction === 'receive' ? 'receiveModel' : 'sendModel')
         };
     }
 
@@ -670,7 +703,7 @@ class Gui {
     }
 
     _getCurrentModel(config, endpointManager) {
-        if (!config || config.endpoint === 'google') {
+        if (!config || !endpointManager.supportsModels(config.endpoint)) {
             return '';
         }
 
@@ -687,11 +720,9 @@ class Gui {
             return t('noModels');
         }
 
-        if (config.endpoint === 'google') {
-            return 'Google';
-        }
-
-        return this._getCurrentModel(config, endpointManager) || t('noModels');
+        const name = endpointManager.getEndpointDisplayName(config.endpoint, t);
+        if (!endpointManager.supportsModels(config.endpoint)) return name;
+        return `${name} · ${this._getCurrentModel(config, endpointManager) || t('noModels')}`;
     }
 
     _resolveModelPageEndpoint(endpointName, config, endpointManager) {
@@ -700,26 +731,21 @@ class Gui {
             return 'google';
         }
 
-        if (normalizedEndpointName && endpointManager.getEndpoint(normalizedEndpointName)) {
-            return normalizedEndpointName;
+        const endpoint = normalizedEndpointName && endpointManager.getEndpoint(endpointName);
+        if (endpoint) {
+            return endpoint.name;
         }
 
-        return config.endpoint || 'google';
+        return endpointManager.getEndpoint(config.endpoint)?.name || config.endpoint || 'google';
     }
 
-    _paginateItems(items, pageNumber) {
+    _paginateItems(items, pageNumber, perPage = MODELS_PER_PAGE) {
         const normalizedItems = Array.isArray(items) ? items : [];
-        const totalPages = Math.max(1, Math.ceil(normalizedItems.length / MODELS_PER_PAGE));
+        const totalPages = Math.max(1, Math.ceil(normalizedItems.length / perPage));
         const safePage = Math.min(Math.max(parseInt(pageNumber, 10) || 1, 1), totalPages);
-        const pageItems = normalizedItems.slice((safePage - 1) * MODELS_PER_PAGE, safePage * MODELS_PER_PAGE);
+        const pageItems = normalizedItems.slice((safePage - 1) * perPage, safePage * perPage);
 
         return { safePage, totalPages, pageItems };
-    }
-
-    _getDirectionCommandPrefix(direction) {
-        return direction === 'fallback'
-            ? `${this.cmd} endpoint fallback`
-            : `${this.cmd} endpoint ${direction}`;
     }
 
     _buildCacheSettings() {
@@ -845,7 +871,7 @@ class Gui {
 
 
     _createSectionHeader(text, size = MAIN_PAGE_SIZE.section) {
-        return { "text": `<font color="${COLORS.yellow}" size="${size}">${text}</font>` };
+        return { "text": `<font color="${COLORS.yellow}" size="${size}">${this._escapeText(text)}</font>` };
     }
 
     _createSeparator() {
@@ -874,8 +900,8 @@ class Gui {
 
     _createPageButton(text, enabled, command) {
         return enabled
-            ? { "text": `<font color="${COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[${text}]</font>`, "command": command }
-            : { "text": `<font color="${COLORS.gray}" size="${MODEL_PAGE_SIZE.button}">[${text}]</font>` };
+            ? { "text": `<font color="${COLORS.blue}" size="${MODEL_PAGE_SIZE.button}">[${this._escapeText(text)}]</font>`, "command": command }
+            : { "text": `<font color="${COLORS.gray}" size="${MODEL_PAGE_SIZE.button}">[${this._escapeText(text)}]</font>` };
     }
 
     _createLangButtons(langs, currentLang, cmdPrefix) {
@@ -890,7 +916,7 @@ class Gui {
     }
 
     _formatButtonLabel(text) {
-        return String(text).replace(/-/g, '&#8209;');
+        return this._escapeText(text).replace(/-/g, '&#8209;');
     }
 
     _createValueButtons(values, currentValue, cmdPrefix, compareFn = (a, b) => a === b, labelFn = value => value) {
@@ -916,7 +942,15 @@ class Gui {
     }
 
     _createInfoText(text, color = COLORS.white, size = MAIN_PAGE_SIZE.body) {
-        return { "text": `<font color="${color}" size="${size}">${text}</font>` };
+        return { "text": `<font color="${color}" size="${size}">${this._escapeText(text)}</font>` };
+    }
+
+    _canUseInCommand(value, singleToken = false) {
+        return typeof value === 'string' && !/[;\x00-\x1f\x7f]/.test(value) && (!singleToken || !/[\s"']/.test(value));
+    }
+
+    _escapeText(value) {
+        return String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
     }
 }
 

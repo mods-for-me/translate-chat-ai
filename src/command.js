@@ -8,8 +8,9 @@
 const { spawn } = require('child_process');
 const Gui = require('./gui');
 const { AVAILABLE_LANGUAGES } = require('./core/translation-service');
+const { SUPPORTED_INTERFACE_LANGUAGES: INTERFACE_LANGUAGES } = require('./managers/i18n-manager');
+const { normalizeLanguageCode } = require('./utils/language-codes');
 
-const INTERFACE_LANGUAGES = AVAILABLE_LANGUAGES.filter(lang => lang !== 'auto');
 const CONTEXT_MAX_MESSAGES_UNLIMITED = -1;
 const CONTEXT_MAX_MESSAGES_LIMIT = 100;
 
@@ -47,6 +48,7 @@ const SETTINGS_SCHEMA = {
     type: 'string',
     default: 'auto',
     description: 'Source language',
+    processInput: normalizeLanguageCode,
     validate: (value) => AVAILABLE_LANGUAGES.includes(value) || value === 'auto',
     validateMessage: (value, utils) => utils.t('invalidLanguage', value),
     applyEffect: (value, mod, utils) => mod.command.message(utils.t('sourceLanguageChanged', value))
@@ -55,6 +57,7 @@ const SETTINGS_SCHEMA = {
     type: 'string',
     default: 'en',
     description: 'Target language',
+    processInput: normalizeLanguageCode,
     validate: (value) => AVAILABLE_LANGUAGES.includes(value) && value !== 'auto',
     validateMessage: (value, utils) => {
       if (!AVAILABLE_LANGUAGES.includes(value)) return utils.t('invalidLanguage', value);
@@ -73,6 +76,7 @@ const SETTINGS_SCHEMA = {
     type: 'string',
     default: 'en',
     description: 'Send language',
+    processInput: normalizeLanguageCode,
     validate: (value) => AVAILABLE_LANGUAGES.includes(value),
     validateMessage: (value, utils) => utils.t('invalidLanguage', value),
     applyEffect: (value, mod, utils) => {
@@ -130,6 +134,7 @@ const SETTINGS_SCHEMA = {
     type: 'string',
     default: 'en',
     description: 'Interface language',
+    processInput: normalizeLanguageCode,
     validate: (value) => INTERFACE_LANGUAGES.includes(value),
     validateMessage: (value, utils) => utils.t('invalidLanguage', value),
     applyEffect: async (value, mod, utils) => {
@@ -137,7 +142,7 @@ const SETTINGS_SCHEMA = {
       if (success) {
         mod.command.message(utils.translator.getI18n().t('interfaceLanguageChanged', value));
       } else {
-        mod.command.message(utils.t('translationFailed'));
+        mod.command.message(utils.t('interfaceLanguageChangeFailed'));
       }
       return success;
     }
@@ -158,8 +163,9 @@ const SETTINGS_SCHEMA = {
     default: 20000,
     description: 'Maximum cache entries',
     path: 'cache.maxSize',
-    validate: (value) => value > 0,
-    validateMessage: (value, utils) => utils.t('positiveNumber'),
+    processInput: Number,
+    validate: (value) => Number.isSafeInteger(value) && value > 0,
+    validateMessage: (value, utils) => utils.t('positiveInteger'),
     applyEffect: (value, mod, utils) => {
       utils.translator.updateCacheConfig({ maxSize: value }).then(config =>
         mod.command.message(utils.t('maxCacheSet', config.maxSize)));
@@ -325,6 +331,7 @@ class ConfigHandler {
       }
     }
 
+    this.utils.translator.chatHooks.onSettingsChanged();
     this.mod.saveSettings();
   }
 
@@ -477,6 +484,8 @@ class CommandHandler {
           $none: () => this.showDonatePage(),
           copy: () => this.copyDonateAddressAndShowPage()
         },
+        endpoints: (direction, page) => this.handleGuiEndpointsCmd(direction, page),
+        select: (direction, page, endpointName, ...modelParts) => this.handleGuiSelectCmd(direction, page, endpointName, modelParts.join(' ')),
         models: (direction, endpointName, page, action, ...rest) => this.handleGuiModelsCmd(direction, endpointName, page, action, rest)
       }
     });
@@ -566,6 +575,7 @@ class CommandHandler {
    */
   listEndpointsCmd() {
     const endpoints = this.translator.listEndpoints();
+    const endpointManager = this.translator.getEndpointManager();
     const receiveConfig = this.translator.getReceiveConfig();
     const sendConfig = this.translator.getSendConfig();
     const fallbackConfig = this.translator.getFallbackConfig();
@@ -586,10 +596,13 @@ class CommandHandler {
         const isSend = sendConfig.endpoint === ep.name;
         const isFallback = fallbackConfig.endpoint === ep.name;
         const markers = `${isReceive ? ' [R]' : ''}${isSend ? ' [S]' : ''}${isFallback ? ' [F]' : ''}`;
-        const models = ep.models.length > 0 ? ep.models.join(', ') : this.t('noModels');
-
-        this.mod.command.message(`  [${ep.name}] ${ep.url}${markers}`);
-        this.mod.command.message(`    ${this.t('models')}: ${models}`);
+        this.mod.command.message(`  [${ep.name}] ${ep.builtin ? endpointManager.getEndpointDisplayName(ep, this.t) : ep.url}${markers}`);
+        if (endpointManager.supportsModels(ep)) {
+          const models = ep.models.length > 0 ? ep.models.join(', ') : this.t('noModels');
+          this.mod.command.message(`    ${this.t('models')}: ${models}`);
+        } else {
+          this.mod.command.message(`    ${this.t('builtinEndpointNoModels')}`);
+        }
       }
     }
 
@@ -751,6 +764,7 @@ class CommandHandler {
   }
 
   removeCacheByCondition(type, value) {
+    if (type === 'lang' || type === 'to') value = normalizeLanguageCode(value);
     if ((type === 'lang' || type === 'to') && (!value || !AVAILABLE_LANGUAGES.includes(value))) {
       this.mod.command.message(value ? this.t('invalidLanguage', value) : this.t('validLanguage'));
       return;
@@ -778,13 +792,14 @@ class CommandHandler {
   }
 
   async setInterfaceLanguage(lang) {
+    lang = normalizeLanguageCode(lang);
     if (!lang || !INTERFACE_LANGUAGES.includes(lang)) {
       this.mod.command.message(lang ? this.t('invalidLanguage', lang) : this.t('validLanguage'));
       return;
     }
 
     const result = await this.translator.setInterfaceLanguage(lang);
-    this.mod.command.message(result ? this.t('interfaceLanguageChanged', lang) : this.t('translationFailed'));
+    this.mod.command.message(result ? this.t('interfaceLanguageChanged', lang) : this.t('interfaceLanguageChangeFailed'));
   }
 
   listInterfaceLanguages() {
@@ -854,6 +869,38 @@ class CommandHandler {
     return ['receive', 'send', 'fallback'].includes(normalizedDirection) ? normalizedDirection : '';
   }
 
+  handleGuiEndpointsCmd(direction, page = 1) {
+    const normalizedDirection = this.getNormalizedDirection(direction);
+    if (!normalizedDirection) {
+      this.showGui();
+      return;
+    }
+    this.gui.show('endpoints', Math.max(1, parseInt(page, 10) || 1), { direction: normalizedDirection });
+  }
+
+  handleGuiSelectCmd(direction, page, endpointName, modelName = '') {
+    const normalizedDirection = this.getNormalizedDirection(direction);
+    if (!normalizedDirection) {
+      this.showGui();
+      return;
+    }
+    const pageNumber = Math.max(1, parseInt(page, 10) || 1);
+    const setters = { receive: 'setReceiveEndpoint', send: 'setSendEndpoint', fallback: 'setFallbackEndpoint' };
+    let result;
+    let errorMessage;
+    try {
+      result = this.translator[setters[normalizedDirection]](endpointName, modelName);
+    } catch (error) {
+      errorMessage = this.t('saveFailed', error.message || this.t('unknownError'));
+    }
+    if (result?.success) {
+      this.showGui();
+      return;
+    }
+    if (result) errorMessage = this.t(result.message, result.message === 'modelNotFound' ? modelName : endpointName);
+    this.gui.show('endpoints', pageNumber, { direction: normalizedDirection, errorMessage });
+  }
+
   async handleGuiModelsCmd(direction, endpointName, page, action, rest = []) {
     const normalizedDirection = this.getNormalizedDirection(direction);
     if (!normalizedDirection) {
@@ -861,9 +908,13 @@ class CommandHandler {
       return;
     }
 
+    const hasEndpointName = typeof endpointName === 'string' && endpointName.trim() !== '';
     const normalizedEndpoint = this.getNormalizedEndpointName(endpointName, normalizedDirection);
-    if (!normalizedEndpoint) {
-      this.showGui();
+    if (!normalizedEndpoint || (!hasEndpointName && ['fetch', 'add', 'remove'].includes(action))) {
+      this.gui.show('endpoints', 1, {
+        direction: normalizedDirection,
+        errorMessage: this.t('endpointNotFound', endpointName || '')
+      });
       return;
     }
 
@@ -891,16 +942,18 @@ class CommandHandler {
 
   getNormalizedEndpointName(endpointName, direction) {
     const directName = typeof endpointName === 'string' ? endpointName.trim().toLowerCase() : '';
-    if (directName === 'google' || this.translator.getEndpointManager().getEndpoint(directName)) {
-      return directName;
-    }
+    if (directName === 'google') return directName;
+    const endpoint = this.translator.getEndpointManager().getEndpoint(endpointName);
+    if (endpoint) return endpoint.name;
+    if (directName) return '';
 
     const config = this.getDirectionConfig(direction);
     return config ? config.endpoint : '';
   }
 
   async fetchRemoteModelsPage(direction, endpointName, pageNumber = 1) {
-    if (endpointName === 'google') {
+    const endpointManager = this.translator.getEndpointManager();
+    if (!endpointManager.supportsModels(endpointName) || endpointManager.getEndpoint(endpointName)?.builtin) {
       this.showModelPage(direction, endpointName, pageNumber, 'local');
       return;
     }

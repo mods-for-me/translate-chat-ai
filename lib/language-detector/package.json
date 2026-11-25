@@ -1,6 +1,6 @@
 {
   "name": "eld",
-  "version": "2.0.3",
+  "version": "2.1.1",
   "description": "Fast and accurate natural language detection. Detector written in Javascript. Efficient language detector, Nito-ELD, ELD.",
   "main": "index.js",
   "repository": {
@@ -24,7 +24,7 @@
     "url": "https://github.com/nitotm"
   },
   "funding": "https://linktr.ee/nitotm",
-  "license": "MIT AND Apache-2.0",
+  "license": "Apache-2.0",
   "bugs": {
     "url": "https://github.com/nitotm/efficient-language-detector-js/issues"
   },

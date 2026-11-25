@@ -12,6 +12,9 @@
 'use strict';
 
 const { normalize } = require('../utils/normalize');
+const { ChatQueueManager } = require('../managers/chat-queue-manager');
+const { handleTranslationError } = require('../utils/error-handler');
+const { assertActiveControl, createCancelledError, TRANSLATION_TASK_TIMEOUT_CODE } = require('../utils/request-timeout');
 
 // Channel number to config key mapping (receive only)
 const CHANNEL_KEY_MAP = Object.freeze({
@@ -19,7 +22,7 @@ const CHANNEL_KEY_MAP = Object.freeze({
     1: 'party',    // Party
     2: 'guild',    // Guild
     4: 'trade',    // Trade
-    21: 'team',    // Team
+    32: 'team',    // Team
     27: 'global'   // Global
 });
 
@@ -96,7 +99,7 @@ function formatProviderLabel(provider, contextCount = 0) {
 }
 
 function formatFallbackFailure(error) {
-    if (!error || !error.primaryErrorType || !error.fallbackErrorType) return '';
+    if (!error || error.code === TRANSLATION_TASK_TIMEOUT_CODE || !error.primaryErrorType || !error.fallbackErrorType) return '';
 
     return `${error.primaryErrorType} / ${error.fallbackErrorType}`;
 }
@@ -111,11 +114,22 @@ class ChatHooks {
      * @param {Object} i18n - I18n instance
      * @param {ContextManager} contextManager - Context manager instance
      */
-    constructor(mod, translationService, i18n, contextManager = null) {
+    constructor(mod, translationService, i18n, contextManager = null, queueOptions = {}) {
         this.mod = mod;
         this.translationService = translationService;
         this.i18n = i18n;
         this.contextManager = contextManager;
+        this.sessionId = 0;
+        this.disposed = false;
+        this.queueManager = new ChatQueueManager({
+            ...queueOptions,
+            onError: error => this.mod.error('Chat queue callback failed:', error)
+        });
+        this.onLeaveGame = () => {
+            this.sessionId++;
+            this.queueManager.cancelAll(createCancelledError('Left game'));
+            if (this.contextManager) this.contextManager.clearAll();
+        };
     }
 
     /**
@@ -124,6 +138,25 @@ class ChatHooks {
     setup() {
         this._setupIncomingHooks();
         this._setupOutgoingHooks();
+        if (this.mod.game.on) this.mod.game.on('leave_game', this.onLeaveGame);
+    }
+
+    onSettingsChanged() {
+        const cancelled = this.queueManager.cancelWhere(
+            (direction, channelKey, task) => !this._canProcess(task),
+            createCancelledError('Chat translation disabled')
+        );
+        if (cancelled.send) {
+            this.mod.command.message(this.i18n.t('translationQueueCancelled', cancelled.send));
+        }
+    }
+
+    dispose() {
+        if (this.disposed) return;
+        this.disposed = true;
+        this.sessionId++;
+        this.queueManager.dispose();
+        if (this.mod.game.removeListener) this.mod.game.removeListener('leave_game', this.onLeaveGame);
     }
 
     /**
@@ -131,27 +164,11 @@ class ChatHooks {
      * @private
      */
     _setupIncomingHooks() {
-        const handler = async (packet, version, event) => {
-            if (!this.mod.settings.enabled) return;
+        const handler = (packet, version, event) => {
+            if (this.disposed || !this.mod.settings.enabled) return;
             if (this.mod.game.me.is(event.gameId)) return;
             if (!this._isReceiveChannelEnabled(event.channel)) return;
-
-            const result = await this._handleIncoming(event, packet);
-            if (!result) return;
-
-            const provider = formatProviderLabel(
-                {
-                    provider: simplifyModelName(result.provider),
-                    usedFallback: result.usedFallback,
-                    primaryProvider: simplifyModelName(result.primaryProvider),
-                    primaryErrorType: result.primaryErrorType
-                },
-                result.contextCount
-            );
-            this.mod.send(packet, version, {
-                ...event,
-                message: `<FONT>(${provider}) ${result.text}</FONT>`
-            });
+            this._handleIncoming(event, packet, version);
         };
 
         const INCOMING_PACKETS = [
@@ -171,11 +188,11 @@ class ChatHooks {
      */
     _setupOutgoingHooks() {
         const handler = (packet, version, event) => {
-            if (!this.mod.settings.enabled || !this.mod.settings.sendMode) return;
+            if (this.disposed || !this.mod.settings.enabled || !this.mod.settings.sendMode) return;
 
             // Check if message contains game special link tags
             if (event.message.includes('ChatLinkAction') || event.message.includes('chatLinkAction')) {
-                this.mod.send(packet, version, event);
+                this._handleOutgoing(event, packet, version, true);
                 return false;
             }
 
@@ -185,10 +202,10 @@ class ChatHooks {
             // Check if ends with # (skip translation marker)
             if (plainText.endsWith('#')) {
                 const newPlainText = plainText.slice(0, -1);
-                this.mod.send(packet, version, {
+                this._handleOutgoing({
                     ...event,
                     message: event.message.replace(plainText, newPlainText)
-                });
+                }, packet, version, true);
                 return false;
             }
 
@@ -226,9 +243,11 @@ class ChatHooks {
     }
 
     _getChannelKey(packet, event) {
-        return this.contextManager
-            ? this.contextManager.getChannelKey(packet, event)
-            : `chat_${event?.channel ?? 0}`;
+        if (this.contextManager) return this.contextManager.getChannelKey(packet, event);
+        if (packet === 'S_WHISPER') return `whisper_${event?.name || 'unknown'}`;
+        if (packet === 'C_WHISPER') return `whisper_${event?.target || 'unknown'}`;
+        if (packet === 'S_PRIVATE_CHAT') return `private_${event?.channel ?? 'unknown'}`;
+        return `chat_${event?.channel ?? 0}`;
     }
 
     _getChannelName(packet, event) {
@@ -240,7 +259,7 @@ class ChatHooks {
             1: 'Party',
             2: 'Guild',
             4: 'Trade',
-            21: 'Team',
+            32: 'Team',
             27: 'Global'
         };
 
@@ -266,52 +285,19 @@ class ChatHooks {
      * Handle incoming message
      * @private
      */
-    async _handleIncoming(event, packet) {
+    _handleIncoming(event, packet, version) {
         const sanitized = event.message.replace(/<(.+?)>|&rt;|&lt;|&gt;/g, '').replace(/\s+$/, '');
-        if (sanitized === '') return null;
+        if (sanitized === '') return;
 
         try {
-            const channelKey = this._getChannelKey(packet, event);
-            const senderName = event.name || event.authorName || 'Unknown';
-            const myName = this.mod.game.me.name || null;
-            const contextHistory = this._getContextHistory(channelKey, 'receive');
-
+            const task = this._createTask(event, packet, version, 'receive', sanitized);
+            task.contextOptions = this._createContextOptions(task);
             if (this._isContextEnabled()) {
-                this.contextManager.addMessage(channelKey, senderName, sanitized, false);
+                this.contextManager.addMessage(task.channelKey, task.senderName, sanitized, false);
             }
-
-            const result = await this.translationService.translateForReceive(
-                sanitized,
-                this.mod.settings.targetLang,
-                this.mod.settings.sourceLang,
-                this.mod.settings.useCache,
-                {
-                    contextHistory,
-                    includeContext: this._isContextPromptEnabled('receive'),
-                    senderName,
-                    myName,
-                    channelName: this._getChannelName(packet, event),
-                    direction: 'receive'
-                }
-            );
-
-            // Skip display if translation was skipped or result is same as original
-            if (result.provider === 'Skip' || result.text === sanitized) return null;
-
-            // EME region text normalization
-            if (this.mod.publisher === 'eme') {
-                result.text = normalizeNa(result.text);
-            }
-
-            result.contextCount = contextHistory.length;
-            return result;
-        } catch (e) {
-            this.mod.error('Incoming message translation failed:', e);
-            const fallbackFailure = formatFallbackFailure(e);
-            if (fallbackFailure) {
-                this.mod.command.message(`(${fallbackFailure})`);
-            }
-            return null;
+            this.queueManager.enqueue('receive', task.channelKey, task);
+        } catch (error) {
+            this._reportFailure({ direction: 'receive' }, error);
         }
     }
 
@@ -319,68 +305,140 @@ class ChatHooks {
      * Handle outgoing message
      * @private
      */
-    async _handleOutgoing(event, packet, version) {
-        const sanitized = event.message.replace(/<(.+?)>|&rt;|&lt;|&gt;/g, '').replace(/\s+$/, '');
-        if (sanitized === '') {
-            this.mod.send(packet, version, event);
+    _handleOutgoing(event, packet, version, direct = false) {
+        const hasGameLink = event.message.includes('ChatLinkAction') || event.message.includes('chatLinkAction');
+        const sanitized = hasGameLink ? '' : event.message.replace(/<(.+?)>|&rt;|&lt;|&gt;/g, '').replace(/\s+$/, '');
+        try {
+            const task = this._createTask(event, packet, version, 'send', sanitized, direct || sanitized === '');
+            this.queueManager.enqueue('send', task.channelKey, task);
+        } catch (error) {
+            this._reportFailure({ direction: 'send', sanitized }, error);
+        }
+    }
+
+    _createTask(event, packet, version, direction, sanitized, direct = false) {
+        const task = {
+            event: { ...event }, packet, version, direction, sanitized, direct,
+            channelKey: this._getChannelKey(packet, event),
+            sessionId: this.sessionId,
+            senderName: direction === 'send' ? (this.mod.game.me.name || 'Me') : (event.name || event.authorName || 'Unknown'),
+            myName: this.mod.game.me.name || null,
+            targetLang: direction === 'send' ? this.mod.settings.sendLang : this.mod.settings.targetLang,
+            sourceLang: direction === 'send' ? 'auto' : this.mod.settings.sourceLang,
+            useCache: this.mod.settings.useCache,
+            endpoints: direct ? null : this.translationService.getChatEndpoints(direction),
+            contextOptions: null,
+            meta: { usedFallback: false, primaryError: null, fallbackError: null }
+        };
+        task.run = control => this._runTask(task, control);
+        task.onSuccess = (result, meta) => this._completeTask(task, result, meta);
+        task.onFailure = (error, meta) => {
+            if (!this._canProcess(task)) return;
+            const recorded = this._recordOutcome(task, { error, ...meta });
+            this._reportFailure(task, recorded);
+        };
+        return task;
+    }
+
+    _canProcess(task) {
+        return !this.disposed && task.sessionId === this.sessionId && this.mod.settings.enabled &&
+            (task.direction === 'send' ? this.mod.settings.sendMode : this._isReceiveChannelEnabled(task.event.channel));
+    }
+
+    _createContextOptions(task) {
+        return {
+            contextHistory: this._getContextHistory(task.channelKey, task.direction).map(entry => ({ ...entry })),
+            includeContext: this._isContextPromptEnabled(task.direction),
+            senderName: task.senderName,
+            myName: task.myName,
+            channelName: this._getChannelName(task.packet, task.event),
+            direction: task.direction
+        };
+    }
+
+    async _runTask(task, control) {
+        assertActiveControl(control);
+        if (!this._canProcess(task)) throw createCancelledError('Chat session or settings changed');
+        if (task.direct) return { text: task.sanitized, provider: 'Skip' };
+        if (!task.contextOptions) task.contextOptions = this._createContextOptions(task);
+        const result = await this.translationService.translateTask({
+            text: task.sanitized,
+            targetLang: task.targetLang,
+            sourceLang: task.sourceLang,
+            useCache: task.useCache,
+            endpoints: task.endpoints,
+            direction: task.direction,
+            contextOptions: task.contextOptions
+        }, control, task.meta);
+        assertActiveControl(control);
+        if (!result || typeof result.text !== 'string' || !result.text.trim()) {
+            throw new Error('Invalid translation response');
+        }
+        return result;
+    }
+
+    _recordOutcome(task, outcome) {
+        if (task.direct) return outcome.result || outcome.error;
+        const providerName = info => info?.isGoogle ? 'Google' : (info?.model || info?.endpoint?.name || 'unknown');
+        return this.translationService.recordQueueOutcome(task.direction, {
+            ...outcome,
+            primaryProvider: providerName(task.endpoints.primary),
+            fallbackProvider: providerName(task.endpoints.fallback)
+        });
+    }
+
+    _completeTask(task, result, meta) {
+        if (!this._canProcess(task)) return;
+        result = this._recordOutcome(task, { result, ...meta });
+        const sameText = result.provider === 'Skip' || result.text === task.sanitized;
+        const contextCount = task.contextOptions?.contextHistory.length || 0;
+        const provider = formatProviderLabel({
+            provider: simplifyModelName(result.provider),
+            usedFallback: result.usedFallback,
+            primaryProvider: simplifyModelName(result.primaryProvider),
+            primaryErrorType: result.primaryErrorType
+        }, contextCount);
+
+        if (task.direction === 'receive') {
+            if (sameText) return;
+            const text = this.mod.publisher === 'eme' ? normalizeNa(result.text) : result.text;
+            try {
+                this._sendPacket(task, { ...task.event, message: `<FONT>(${provider}) ${text}</FONT>` });
+            } catch (error) {
+                this._reportFailure(task, error);
+            }
             return;
         }
 
         try {
-            const channelKey = this._getChannelKey(packet, event);
-            const senderName = this.mod.game.me.name || 'Me';
-            const myName = senderName;
-            const contextHistory = this._getContextHistory(channelKey, 'send');
-
-            const result = await this.translationService.translateForSend(
-                sanitized,
-                this.mod.settings.sendLang,
-                'auto',
-                this.mod.settings.useCache,
-                {
-                    contextHistory,
-                    includeContext: this._isContextPromptEnabled('send'),
-                    senderName,
-                    myName,
-                    channelName: this._getChannelName(packet, event),
-                    direction: 'send'
-                }
-            );
-
-            // Skip if translation was skipped or result is same as original
-            if (!result || !result.text || result.provider === 'Skip' || result.text === sanitized) {
-                this.mod.send(packet, version, event);
-                return;
-            }
-
-            this.mod.send(packet, version, {
-                ...event,
-                message: `<FONT>${result.text}</FONT>`
+            this._sendPacket(task, task.direct || sameText ? task.event : {
+                ...task.event, message: `<FONT>${result.text}</FONT>`
             });
-
-            if (this._isContextEnabled()) {
-                this.contextManager.addMessage(channelKey, senderName, result.text, true, sanitized);
-            }
-
-            const provider = formatProviderLabel(
-                {
-                    provider: simplifyModelName(result.provider),
-                    usedFallback: result.usedFallback,
-                    primaryProvider: simplifyModelName(result.primaryProvider),
-                    primaryErrorType: result.primaryErrorType
-                },
-                contextHistory.length
-            );
-            this.mod.command.message(`(${provider}) ${sanitized}`);
-        } catch (e) {
-            this.mod.error('Outgoing message translation failed:', e);
-            const fallbackFailure = formatFallbackFailure(e);
-            if (fallbackFailure) {
-                this.mod.command.message(`(${fallbackFailure})`);
-                return;
-            }
-            this.mod.send(packet, version, event);
+        } catch (error) {
+            this._reportFailure(task, error);
+            return;
         }
+        if (this._isContextEnabled() && task.sanitized) {
+            this.contextManager.addMessage(task.channelKey, task.senderName, sameText ? task.sanitized : result.text, true,
+                sameText ? null : task.sanitized);
+        }
+        if (!task.direct && !sameText) this.mod.command.message(`(${provider}) ${task.sanitized}`);
+    }
+
+    _sendPacket(task, event) {
+        if (this.mod.send(task.packet, task.version, event) === false) {
+            const error = new Error('Chat message could not be delivered');
+            error.code = 'CHAT_MESSAGE_DELIVERY_FAILED';
+            throw error;
+        }
+    }
+
+    _reportFailure(task, error) {
+        this.mod.error(`${task.direction === 'send' ? 'Outgoing' : 'Incoming'} message translation failed:`, error);
+        const type = formatFallbackFailure(error) || handleTranslationError(error, '', (key, ...args) => this.i18n.t(key, ...args)).type;
+        this.mod.command.message(task.direction === 'send'
+            ? this.i18n.t('translationSendFailed', task.sanitized || '', type)
+            : `(${type})`);
     }
 
     /**

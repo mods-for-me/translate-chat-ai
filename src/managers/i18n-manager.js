@@ -1,13 +1,15 @@
 /**
  * i18n.js - Internationalization support module
- * Providing multi-language interface support for translation module, utilizing existing translation features
+ * Loads built-in interface messages with English fallback
  */
 
 const fs = require('fs');
 const path = require('path');
+const { normalizeLanguageCode } = require('../utils/language-codes');
 
 // Default language
 const DEFAULT_LANGUAGE = 'en';
+const SUPPORTED_INTERFACE_LANGUAGES = Object.freeze(['en', 'zh-Hans', 'zh-Hant', 'de', 'es', 'fr', 'ru']);
 
 // Base language file (English)
 let baseMessages = {};
@@ -34,38 +36,26 @@ class I18nManager {
   /**
    * Constructor
    * @param {Object} mod Module object
-   * @param {Object} translator Translator object
    */
-  constructor(mod, translator = null) {
+  constructor(mod) {
     this.mod = mod;
-    this.translator = translator;
-    this.currentLanguage = DEFAULT_LANGUAGE;
-
-    // Set language file directory
-    const srcPath = 'src';
-    this.srcDir = path.join(mod.info.path, srcPath);
-    this.langDir = path.join(this.srcDir, 'lang');
-
-    try {
-      if (!fs.existsSync(this.langDir)) {
-        fs.mkdirSync(this.langDir);
-      }
-    } catch (e) {
-      this.mod.error('Failed to create language file directory:', e);
-    }
+    this.langDir = path.join(mod.info.path, 'src', 'lang');
 
     // Initialize language settings
-    if (mod.settings.interfaceLanguage) {
-      this.setLanguage(mod.settings.interfaceLanguage);
-    }
-  }
+    const language = normalizeLanguageCode(mod.settings.interfaceLanguage);
+    this.currentLanguage = SUPPORTED_INTERFACE_LANGUAGES.includes(language) &&
+      (language === DEFAULT_LANGUAGE || this.loadLanguageFile(language))
+      ? language
+      : DEFAULT_LANGUAGE;
 
-  /**
-   * Set translator instance
-   * @param {Object} translator Translator instance
-   */
-  setTranslator(translator) {
-    this.translator = translator;
+    if (mod.settings.interfaceLanguage !== this.currentLanguage) {
+      mod.settings.interfaceLanguage = this.currentLanguage;
+      try {
+        Promise.resolve(mod.saveSettings()).catch(error => mod.error('Failed to save interface language:', error));
+      } catch (error) {
+        mod.error('Failed to save interface language:', error);
+      }
+    }
   }
 
   /**
@@ -74,38 +64,19 @@ class I18nManager {
    * @returns {Promise<boolean>} Whether successful
    */
   async setLanguage(lang) {
-    if (lang === DEFAULT_LANGUAGE) {
-      this.currentLanguage = DEFAULT_LANGUAGE;
-      this.mod.settings.interfaceLanguage = DEFAULT_LANGUAGE;
-      this.mod.saveSettings();
-      return true;
-    }
+    lang = normalizeLanguageCode(lang);
+    if (!SUPPORTED_INTERFACE_LANGUAGES.includes(lang)) return false;
+    if (lang !== DEFAULT_LANGUAGE && !this.loadLanguageFile(lang)) return false;
 
+    const previousLanguage = this.currentLanguage;
+    this.currentLanguage = lang;
+    this.mod.settings.interfaceLanguage = lang;
     try {
-      // Try loading language file
-      const langLoaded = await this.loadLanguageFile(lang);
-
-      if (langLoaded) {
-        // Check for missing keys and translate them if needed
-        const missingKeys = this._getMissingKeys(lang);
-        if (missingKeys.length > 0 && this.translator) {
-          this.mod.log(`Found ${missingKeys.length} missing translation keys, translating...`);
-          await this._translateMissingKeys(lang, missingKeys);
-        }
-
-        this.currentLanguage = lang;
-        this.mod.settings.interfaceLanguage = lang;
-        this.mod.saveSettings();
-        return true;
-      }
-
-      // If no language file and translator exists, try translating messages
-      if (this.translator) {
-        return await this.translateMessages(lang);
-      }
-
-      return false;
+      await this.mod.saveSettings();
+      return true;
     } catch (e) {
+      this.currentLanguage = previousLanguage;
+      this.mod.settings.interfaceLanguage = previousLanguage;
       this.mod.error('Failed to set language:', e);
       return false;
     }
@@ -122,15 +93,18 @@ class I18nManager {
   /**
    * Load language file
    * @param {string} lang Language code
-   * @returns {Promise<boolean>} Whether successfully loaded
+   * @returns {boolean} Whether successfully loaded
    */
-  async loadLanguageFile(lang) {
+  loadLanguageFile(lang) {
+    lang = normalizeLanguageCode(lang);
+    if (!SUPPORTED_INTERFACE_LANGUAGES.includes(lang)) return false;
     const langFile = path.join(this.langDir, `${lang}.json`);
 
     try {
       if (fs.existsSync(langFile)) {
         const fileContent = fs.readFileSync(langFile, 'utf8');
         const langData = JSON.parse(fileContent);
+        if (!langData || typeof langData !== 'object' || Array.isArray(langData)) return false;
         loadedLanguages[lang] = langData;
         return true;
       }
@@ -139,273 +113,6 @@ class I18nManager {
     }
 
     return false;
-  }
-
-  /**
-   * Get missing translation keys for a language
-   * @param {string} lang Language code
-   * @returns {string[]} Array of missing keys
-   */
-  _getMissingKeys(lang) {
-    const currentMessages = loadedLanguages[lang] || {};
-    const missingKeys = [];
-
-    for (const key of Object.keys(baseMessages)) {
-      if (!currentMessages[key]) {
-        missingKeys.push(key);
-      }
-    }
-
-    return missingKeys;
-  }
-
-  /**
-   * Translate only missing keys and merge with existing translations
-   * @param {string} lang Target language code
-   * @param {string[]} missingKeys Array of keys to translate
-   * @returns {Promise<boolean>} Whether successful
-   */
-  async _translateMissingKeys(lang, missingKeys) {
-    if (!this.translator || missingKeys.length === 0) {
-      return false;
-    }
-
-    // Check if using Google Translate (not supported for batch translation)
-    if (this._isGoogleEndpoint()) {
-      this.mod.log('Google Translate does not support batch i18n translation. Please configure an AI endpoint.');
-      return false;
-    }
-
-    const keysToTranslate = {};
-    for (const key of missingKeys) {
-      keysToTranslate[key] = baseMessages[key];
-    }
-
-    const translatedMessages = await this._translateKeySet(lang, keysToTranslate);
-
-    if (Object.keys(translatedMessages).length > 0) {
-      // Merge with existing translations
-      const existingMessages = loadedLanguages[lang] || {};
-      const mergedMessages = { ...existingMessages, ...translatedMessages };
-      loadedLanguages[lang] = mergedMessages;
-      this.saveLanguageFile(lang, mergedMessages);
-
-      this.mod.log(`Translated ${Object.keys(translatedMessages).length} missing keys.`);
-      return true;
-    }
-
-    return false;
-  }
-
-  /**
-   * Check if current receive endpoint is Google Translate
-   * @returns {boolean}
-   */
-  _isGoogleEndpoint() {
-    if (!this.translator || !this.translator.endpointManager) {
-      return true; // Default to true if can't determine
-    }
-    const endpointInfo = this.translator.endpointManager.getReceiveEndpointInfo();
-    return endpointInfo.isGoogle;
-  }
-
-  /**
-   * Translate and save messages
-   * @param {string} lang Target language code
-   * @returns {Promise<boolean>} Whether successfully translated
-   */
-  async translateMessages(lang) {
-    if (!this.translator || lang === DEFAULT_LANGUAGE) {
-      return false;
-    }
-
-    // Check if using Google Translate (not supported for batch translation)
-    if (this._isGoogleEndpoint()) {
-      this.mod.log('Google Translate does not support batch i18n translation. Please configure an AI endpoint.');
-      return false;
-    }
-
-    this.mod.log(this.t('translatingMessages', lang));
-
-    const messages = { ...baseMessages };
-    const translatedMessages = await this._translateKeySet(lang, messages);
-
-    if (Object.keys(translatedMessages).length > 0) {
-      // Save results (even if partial)
-      loadedLanguages[lang] = translatedMessages;
-      this.saveLanguageFile(lang, translatedMessages);
-
-      const totalKeys = Object.keys(messages).length;
-      const translatedCount = Object.keys(translatedMessages).length;
-
-      if (translatedCount === totalKeys) {
-        this.mod.log(this.t('translationComplete'));
-      } else {
-        this.mod.log(`Partial translation complete: ${translatedCount}/${totalKeys} keys translated.`);
-      }
-
-      this.currentLanguage = lang;
-      this.mod.settings.interfaceLanguage = lang;
-      this.mod.saveSettings();
-      return true;
-    } else {
-      this.mod.log(this.t('translationFailed'));
-      return false;
-    }
-  }
-
-  /**
-   * Translate a set of key-value pairs using numbered format
-   * @param {string} lang Target language code
-   * @param {Object} keyValuePairs Object with keys and their English values
-   * @returns {Promise<Object>} Translated key-value pairs
-   */
-  async _translateKeySet(lang, keyValuePairs) {
-    const MAX_BATCH_COUNT = 40;
-    const MAX_RETRIES = 2;
-
-    const keys = Object.keys(keyValuePairs);
-    const translatedMessages = {};
-    let remainingKeys = [...keys];
-
-    // Create batches from key list
-    const createBatches = (keyList) => {
-      const batches = [];
-      for (let i = 0; i < keyList.length; i += MAX_BATCH_COUNT) {
-        batches.push(keyList.slice(i, i + MAX_BATCH_COUNT));
-      }
-      return batches;
-    };
-
-    let retryRound = 0;
-
-    while (remainingKeys.length > 0 && retryRound <= MAX_RETRIES) {
-      const batches = createBatches(remainingKeys);
-      const failedKeys = [];
-
-      if (retryRound > 0) {
-        this.mod.log(`Retry round ${retryRound}: ${remainingKeys.length} keys remaining.`);
-      } else {
-        this.mod.log(`Translation split into ${batches.length} batches (${remainingKeys.length} keys).`);
-      }
-
-      for (let i = 0; i < batches.length; i++) {
-        const batchKeys = batches[i];
-
-        try {
-          // Build numbered format text
-          const numberedText = batchKeys.map((key, index) => {
-            return `[${index + 1}] ${keyValuePairs[key]}`;
-          }).join('\n');
-
-          // Add instruction for AI
-          const instructionPrefix = `Translate the following numbered items to ${lang}. Keep the [number] format exactly. Do not merge or split items:\n\n`;
-
-          // Translate
-          const translatedCombined = await this.translator.translateText(
-            instructionPrefix + numberedText,
-            lang,
-            'en',
-            false // Disable cache for batch translation
-          );
-
-          // Parse response
-          const parsedResults = this._parseNumberedResponse(translatedCombined, batchKeys.length);
-
-          // Collect successful translations
-          for (let j = 0; j < batchKeys.length; j++) {
-            const key = batchKeys[j];
-            if (parsedResults[j + 1]) {
-              translatedMessages[key] = parsedResults[j + 1];
-            } else {
-              failedKeys.push(key);
-            }
-          }
-
-          this.mod.log(`Batch ${i + 1}/${batches.length}: ${Object.keys(parsedResults).length}/${batchKeys.length} items parsed.`);
-
-        } catch (err) {
-          this.mod.error(`Batch ${i + 1}/${batches.length} failed:`, err);
-          // Add all batch keys to failed list
-          failedKeys.push(...batchKeys);
-        }
-
-        // Wait between batches to avoid rate limits
-        if (i < batches.length - 1) {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-        }
-      }
-
-      remainingKeys = failedKeys;
-      retryRound++;
-
-      // Wait before retry round
-      if (remainingKeys.length > 0 && retryRound <= MAX_RETRIES) {
-        this.mod.log(`${remainingKeys.length} keys failed, retrying in 3 seconds...`);
-        await new Promise(resolve => setTimeout(resolve, 3000));
-      }
-    }
-
-    if (remainingKeys.length > 0) {
-      this.mod.log(`Warning: ${remainingKeys.length} keys could not be translated.`);
-    }
-
-    return translatedMessages;
-  }
-
-  /**
-   * Parse numbered response from AI
-   * @param {string} response AI response text
-   * @param {number} expectedCount Expected number of items
-   * @returns {Object} Map of number -> translated text
-   */
-  _parseNumberedResponse(response, expectedCount) {
-    const results = {};
-
-    // Try multiple parsing strategies
-    // Strategy 1: Match [n] format with regex
-    const regex = /\[(\d+)\]\s*(.+?)(?=\n\[|\n*$)/gs;
-    let match;
-
-    while ((match = regex.exec(response)) !== null) {
-      const num = parseInt(match[1], 10);
-      const text = match[2].trim();
-      if (num >= 1 && num <= expectedCount && text) {
-        results[num] = text;
-      }
-    }
-
-    // Strategy 2: If first strategy got few results, try line-by-line
-    if (Object.keys(results).length < expectedCount / 2) {
-      const lines = response.split('\n').filter(line => line.trim());
-      for (const line of lines) {
-        const lineMatch = line.match(/^\[(\d+)\]\s*(.+)$/);
-        if (lineMatch) {
-          const num = parseInt(lineMatch[1], 10);
-          const text = lineMatch[2].trim();
-          if (num >= 1 && num <= expectedCount && text && !results[num]) {
-            results[num] = text;
-          }
-        }
-      }
-    }
-
-    return results;
-  }
-
-  /**
-   * Save language file
-   * @param {string} lang Language code
-   * @param {Object} messages Message object
-   */
-  saveLanguageFile(lang, messages) {
-    const langFile = path.join(this.langDir, `${lang}.json`);
-
-    try {
-      fs.writeFileSync(langFile, JSON.stringify(messages, null, 2), 'utf8');
-    } catch (e) {
-      this.mod.error(`Failed to save language file ${lang}.json:`, e);
-    }
   }
 
   /**
@@ -442,5 +149,6 @@ class I18nManager {
 module.exports = {
   I18nManager,
   DEFAULT_LANGUAGE,
+  SUPPORTED_INTERFACE_LANGUAGES,
   baseMessages
 };

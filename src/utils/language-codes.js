@@ -1,0 +1,34 @@
+'use strict';
+
+function normalizeLanguageCode(language) {
+  if (language === 'zh') return 'zh-Hans';
+  if (language === 'zh-TW') return 'zh-Hant';
+  return language;
+}
+
+function isChineseLanguageCode(language) {
+  const normalized = normalizeLanguageCode(language);
+  return normalized === 'zh-Hans' || normalized === 'zh-Hant';
+}
+
+function toGoogleLanguageCode(language) {
+  const normalized = normalizeLanguageCode(language);
+  if (normalized === 'zh-Hans') return 'zh';
+  if (normalized === 'zh-Hant') return 'zh-TW';
+  return normalized;
+}
+
+function normalizeTranslationOptions(options) {
+  const { text, sourceLang = 'auto', targetLang } = options;
+  if (typeof text !== 'string') throw new TypeError('Translation text must be a string');
+  if (typeof sourceLang !== 'string' || !sourceLang || typeof targetLang !== 'string' || !targetLang) {
+    throw new Error('Translation language not specified');
+  }
+  return {
+    text,
+    sourceLang: normalizeLanguageCode(sourceLang),
+    targetLang: normalizeLanguageCode(targetLang)
+  };
+}
+
+module.exports = { normalizeLanguageCode, isChineseLanguageCode, toGoogleLanguageCode, normalizeTranslationOptions };

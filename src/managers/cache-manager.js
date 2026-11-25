@@ -1,5 +1,16 @@
 const fs = require('fs').promises;
 const path = require('path');
+const { normalizeLanguageCode } = require('../utils/language-codes');
+
+function normalizeCacheKey(key) {
+  if (typeof key !== 'string') return key;
+  const parts = key.split(':');
+  const langStartIndex = parts[0] === 'SEND' || parts[0] === 'RECV' ? 1 : 0;
+  if (parts.length < langStartIndex + 3 || !parts[langStartIndex] || !parts[langStartIndex + 1]) return key;
+  parts[langStartIndex] = normalizeLanguageCode(parts[langStartIndex]);
+  parts[langStartIndex + 1] = normalizeLanguageCode(parts[langStartIndex + 1]);
+  return parts.join(':');
+}
 
 /**
  * Cache key parser utilities
@@ -21,8 +32,8 @@ const CacheKeyParser = {
 
     return {
       context,
-      from: parts[langStartIndex] || 'unknown',
-      to: parts[langStartIndex + 1] || 'unknown',
+      from: normalizeLanguageCode(parts[langStartIndex]) || 'unknown',
+      to: normalizeLanguageCode(parts[langStartIndex + 1]) || 'unknown',
       text: parts.length > langStartIndex + 2 ? parts.slice(langStartIndex + 2).join(':') : ''
     };
   },
@@ -32,18 +43,16 @@ const CacheKeyParser = {
     if (context === 'send') prefix = 'SEND:';
     else if (context === 'receive') prefix = 'RECV:';
     else if (context) prefix = `${context.toUpperCase()}:`;
-    return `${prefix}${from}:${to}:${text}`;
+    return `${prefix}${normalizeLanguageCode(from)}:${normalizeLanguageCode(to)}:${text}`;
   },
 
   matches(key, criteria) {
     if (!criteria) return true;
     const parsed = this.parse(key);
 
-    if (criteria.from && parsed.from !== criteria.from) return false;
-    if (criteria.to && parsed.to !== criteria.to) return false;
+    if (criteria.from && parsed.from !== normalizeLanguageCode(criteria.from)) return false;
+    if (criteria.to && parsed.to !== normalizeLanguageCode(criteria.to)) return false;
     if (criteria.context && parsed.context !== criteria.context.toUpperCase()) return false;
-    if (criteria.keyword && !key.toLowerCase().includes(criteria.keyword.toLowerCase())) return false;
-
     return true;
   }
 };
@@ -68,6 +77,8 @@ class CacheManager {
     this.modCount = 0;
     this.autoSaveTimer = null;
     this.writeLock = false;
+    this._saveFinished = null;
+    this._revision = 0;
 
     // Initialize config
     this.updateConfig(config);
@@ -90,10 +101,11 @@ class CacheManager {
 
   updateConfig(newConfig) {
     const oldInterval = this.config.autoSaveInterval;
+    const oldMaxSize = Number.isSafeInteger(this.config.maxSize) && this.config.maxSize > 0 ? this.config.maxSize : 20000;
     Object.assign(this.config, newConfig);
 
     // Set defaults if missing
-    if (this.config.maxSize === undefined) this.config.maxSize = 20000;
+    if (!Number.isSafeInteger(this.config.maxSize) || this.config.maxSize <= 0) this.config.maxSize = oldMaxSize;
     if (this.config.autoSaveInterval === undefined) this.config.autoSaveInterval = 10;
     if (this.config.writeThreshold === undefined) this.config.writeThreshold = 100;
     if (this.config.cleanupPercentage === undefined) this.config.cleanupPercentage = 0.2;
@@ -103,6 +115,7 @@ class CacheManager {
       this.cacheFilePath = this.config.cachePath;
     }
 
+    this._trimToSize(this.config.maxSize);
     if (oldInterval !== this.config.autoSaveInterval) this._startAutoSaveTimer();
   }
 
@@ -147,11 +160,13 @@ class CacheManager {
     this.head.next.prev = node;
     this.head.next = node;
     this.modified = true;
+    this._revision++;
   }
 
   // Cache operations
   get(key) {
     if (this.config.enabled === false) return null;
+    key = normalizeCacheKey(key);
 
     const node = this.cache.get(key);
     if (node) {
@@ -168,15 +183,17 @@ class CacheManager {
 
   set(key, result) {
     if (this.config.enabled === false) return;
+    key = normalizeCacheKey(key);
 
     let node = this.cache.get(key);
+    let cleaned = false;
 
     if (node) {
       // Update existing node
       node.value = { result: result, time: Date.now() };
     } else {
       // Create new node
-      if (this.cache.size >= this.config.maxSize) this._batchCleanup();
+      if (this.cache.size >= this.config.maxSize) cleaned = this._batchCleanup() > 0;
       node = {
         key,
         value: { result: result, time: Date.now() }
@@ -189,7 +206,7 @@ class CacheManager {
     this.modified = true;
 
     const writeThreshold = this.config.writeThreshold;
-    if (++this.modCount >= writeThreshold) {
+    if (++this.modCount >= writeThreshold || cleaned) {
       this.saveToFile();
       this.modCount = 0;
     }
@@ -198,42 +215,29 @@ class CacheManager {
   _batchCleanup() {
     const maxSize = this.config.maxSize;
     const cleanupPercentage = this.config.cleanupPercentage;
-    const cleanupCount = Math.floor(maxSize * cleanupPercentage);
-    if (cleanupCount <= 0) return;
+    const cleanupCount = Math.max(1, Math.floor(maxSize * cleanupPercentage) || 0, this.cache.size - maxSize + 1);
 
     this.log('info', `Cleanup ${cleanupCount} least recently used entries`);
+    return this._trimToSize(Math.max(0, this.cache.size - cleanupCount));
+  }
 
-    // Optimization: Detach N nodes from tail at once
-    if (cleanupCount > 0 && this.tail.prev !== this.head) {
-      // Find new tail position
-      let newTail = this.tail.prev;
-      let nodesToRemove = [];
-      let count = 0;
-
-      // Collect nodes to remove
-      for (let i = 0; i < cleanupCount; i++) {
-        if (newTail === this.head) break;
-        nodesToRemove.push(newTail);
-        newTail = newTail.prev;
-        count++;
-      }
-
-      if (count > 0) {
-        // Detach list connection at once
-        newTail.next = this.tail;
-        this.tail.prev = newTail;
-
-        // Batch process node deletion
-        for (const oldNode of nodesToRemove) {
-          this.cache.delete(oldNode.key);
-          oldNode.prev = oldNode.next = null; // Help GC
-          this.stats.evicted++;
-        }
-      }
+  _trimToSize(maxSize) {
+    let removed = 0;
+    while (this.cache.size > maxSize && this.tail.prev !== this.head) {
+      const node = this.tail.prev;
+      node.prev.next = this.tail;
+      this.tail.prev = node.prev;
+      this.cache.delete(node.key);
+      node.prev = node.next = null;
+      removed++;
     }
 
-    this.modified = true;
-    this.saveToFile();
+    if (removed > 0) {
+      this.stats.evicted += removed;
+      this.modified = true;
+      this._revision++;
+    }
+    return removed;
   }
 
   clear() {
@@ -250,6 +254,7 @@ class CacheManager {
       added: 0
     };
     this.modified = true;
+    this._revision++;
 
     this.log('info', `Cache cleared (${oldSize} entries)`);
     this.saveToFile();
@@ -293,32 +298,24 @@ class CacheManager {
     // Map criteria to CacheKeyParser format
     const parsedCriteria = {
       from: criteria.fromLang || criteria.from,
-      to: criteria.toLang || criteria.to,
-      keyword: criteria.keyword
+      to: criteria.toLang || criteria.to
     };
+    const keyword = criteria.keyword ? criteria.keyword.toLowerCase() : '';
 
     for (let node = this.head.next; node !== this.tail; node = node.next) {
       const key = node.key || '';
       const result = node.value.result || '';
 
       // Check time criteria separately
-      if (criteria.before && node.value.time >= criteria.before) {
+      if (criteria.before !== undefined && criteria.before !== null && node.value.time >= criteria.before) {
         continue;
       }
 
-      // Use CacheKeyParser for matching
-      if (CacheKeyParser.matches(key, parsedCriteria)) {
-        // Additional keyword check on result
-        if (parsedCriteria.keyword && !result.toLowerCase().includes(parsedCriteria.keyword.toLowerCase())) {
-          if (!key.toLowerCase().includes(parsedCriteria.keyword.toLowerCase())) {
-            continue;
-          }
-        }
-        nodesToRemove.push(node);
-      } else if (criteria.before) {
-        // Time-only criteria
-        nodesToRemove.push(node);
+      if (!CacheKeyParser.matches(key, parsedCriteria)) continue;
+      if (keyword && !key.toLowerCase().includes(keyword) && !result.toLowerCase().includes(keyword)) {
+        continue;
       }
+      nodesToRemove.push(node);
     }
 
     // Batch delete
@@ -333,6 +330,7 @@ class CacheManager {
 
     if (count > 0) {
       this.modified = true;
+      this._revision++;
       this.log('info', `Selectively cleared ${count} entries`);
       this.saveToFile();
     }
@@ -377,29 +375,44 @@ class CacheManager {
       this.head.next = this.tail;
       this.tail.prev = this.head;
 
-      let count = 0;
-      // Load entries (assuming they are in order of LRU, if not, it's fine)
-      for (const entry of entries) {
-        if (!entry.key || !entry.result) continue;
+      const validEntries = entries.filter(entry => entry && entry.key && entry.result);
+      if (validEntries.every(entry => Number.isInteger(entry.lru) && entry.lru >= 0)) {
+        validEntries.sort((a, b) => a.lru - b.lru);
+      }
 
+      let count = 0;
+      let migrated = false;
+      // Files store MRU first; older files without lru keep their array order.
+      for (const entry of validEntries) {
+        const key = normalizeCacheKey(entry.key);
+        if (key !== entry.key) migrated = true;
+        // The first entry has the highest saved priority, even when aliases collide.
+        if (this.cache.has(key)) {
+          migrated = true;
+          continue;
+        }
         const node = {
-          key: entry.key,
+          key,
           value: {
             result: entry.result,
-            time: entry.time || Date.now()
+            time: entry.time ?? Date.now()
           }
         };
 
-        this.cache.set(entry.key, node);
+        this.cache.set(key, node);
 
-        // Add to front of list
-        node.next = this.head.next;
-        node.prev = this.head;
-        this.head.next.prev = node;
-        this.head.next = node;
+        // Append so loading does not reverse the saved order.
+        node.prev = this.tail.prev;
+        node.next = this.tail;
+        this.tail.prev.next = node;
+        this.tail.prev = node;
 
         count++;
       }
+
+      this._revision++;
+      if (migrated || this.writeLock) this.modified = true;
+      this._trimToSize(this.config.maxSize);
 
       this.log('info', `Loaded ${count} cache entries from file`);
     } catch (error) {
@@ -412,19 +425,19 @@ class CacheManager {
   }
 
   async saveToFile() {
+    while (this.writeLock) {
+      await this._saveFinished;
+    }
     if (!this.modified) return Promise.resolve(true);
 
-    if (this.writeLock) {
-      this.log('info', `Write operation in progress, skipping save`);
-      return Promise.resolve(false);
-    }
-
     this.writeLock = true;
+    let finishSave;
+    this._saveFinished = new Promise(resolve => { finishSave = resolve; });
+    const savedRevision = this._revision;
 
     try {
       const entries = [];
-      // Traverse from tail (LRU) to head (MRU) or vice versa? 
-      // Saving MRU first (head.next) is usually better if we preserve order on load
+      // Save MRU first, with an explicit rank for restoring the order.
       let lruIndex = 0;
       for (let node = this.head.next; node !== this.tail; node = node.next) {
         entries.push({
@@ -441,17 +454,19 @@ class CacheManager {
       const jsonContent = '[' + entries.map(e => JSON.stringify(e)).join(',\n') + ']';
       await fs.writeFile(this.cacheFilePath, jsonContent, 'utf8');
 
-      this.modified = false;
+      this.modified = savedRevision !== this._revision;
       this.stats.saves++;
       this.log('info', `Saved ${entries.length} cache entries`);
 
-      this.writeLock = false;
       return true;
     } catch (error) {
-      this.writeLock = false;
       this.stats.errors++;
       this.log('error', `Failed to save cache: ${error.message}`);
       return false;
+    } finally {
+      this.writeLock = false;
+      this._saveFinished = null;
+      finishSave();
     }
   }
 }

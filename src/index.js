@@ -13,10 +13,12 @@ const ChatHooks = require('./core/chat-hooks');
 const CommandHandler = require('./command');
 const { defaultCacheManager } = require('./managers/cache-manager');
 const { ContextManager } = require('./managers/context-manager');
+const { normalizeLanguageCode } = require('./utils/language-codes');
 
 module.exports = class Translator {
   constructor(mod) {
     this.mod = mod;
+    this._normalizeLanguageSettings();
     this.i18n = new I18nManager(mod);
     this.endpointManager = new EndpointManager(mod);
     this.translationService = new TranslationService(this.endpointManager, this.i18n);
@@ -60,6 +62,24 @@ module.exports = class Translator {
     });
   }
 
+  _normalizeLanguageSettings() {
+    let changed = false;
+    for (const key of ['sourceLang', 'targetLang', 'sendLang', 'interfaceLanguage']) {
+      const language = normalizeLanguageCode(this.mod.settings[key]);
+      if (language !== this.mod.settings[key]) {
+        this.mod.settings[key] = language;
+        changed = true;
+      }
+    }
+    if (changed) {
+      try {
+        Promise.resolve(this.mod.saveSettings()).catch(error => this.mod.error('Failed to save language settings:', error));
+      } catch (error) {
+        this.mod.error('Failed to save language settings:', error);
+      }
+    }
+  }
+
   _normalizeCacheSettings() {
     const settings = this.mod.settings;
     if (!settings.cache) settings.cache = {};
@@ -92,12 +112,7 @@ module.exports = class Translator {
   async _initAsync() {
     try {
       await defaultCacheManager.init();
-      this.i18n.setTranslator(this);
       this.translationService.setI18n(this.i18n);
-
-      if (this.mod.settings.interfaceLanguage && this.mod.settings.interfaceLanguage !== 'en') {
-        await this.i18n.setLanguage(this.mod.settings.interfaceLanguage);
-      }
     } catch (e) {
       console.error('Translation system init error:', e);
     }
@@ -121,10 +136,6 @@ module.exports = class Translator {
   getFallbackConfig() { return this.endpointManager.getFallbackConfig(); }
 
   // Translation
-  async translateText(text, targetLang, sourceLang = 'auto', useCache = true) {
-    return this.translationService.translate(text, targetLang, sourceLang, useCache);
-  }
-
   getReceiveProvider() { return this.translationService.getReceiveProvider(); }
   getSendProvider() { return this.translationService.getSendProvider(); }
   toggleApiLog() { return this.translationService.toggleApiLog(); }
@@ -258,6 +269,7 @@ module.exports = class Translator {
 
   // Destructor - Called when module is unloaded
   destructor() {
+    this.chatHooks.dispose();
     // Save cache to file before unloading
     if (defaultCacheManager.modified) {
       defaultCacheManager.saveToFile().catch(() => { });

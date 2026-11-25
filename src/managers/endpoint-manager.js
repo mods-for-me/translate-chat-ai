@@ -4,7 +4,7 @@
  * API Endpoint Manager - Follows Linux philosophy, modularly manages translation API endpoints
  * 
  * Responsibilities:
- * - Manage user-defined API endpoints (name, URL, key, models)
+ * - Manage user-defined and built-in API endpoints (name, URL, key, models)
  * - Provide independent endpoint configurations for receive and send directions
  * - Persist endpoint configurations
  */
@@ -12,18 +12,37 @@
 'use strict';
 
 const request = require('node-fetch');
+const { getEngine, listBuiltinEngines } = require('../core/translation-service');
 
 const CHROME_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
+
+function isBuiltinEndpointName(name, baseName) {
+    if (typeof name !== 'string') return false;
+    const normalizedName = name.trim().toLowerCase();
+    const alias = `builtin:${baseName}`;
+    return normalizedName === baseName || normalizedName === alias ||
+        (normalizedName.startsWith(`${alias}-`) && /^\d+$/.test(normalizedName.slice(alias.length + 1)));
+}
+
+function freezeBuiltinValue(value) {
+    if (Array.isArray(value)) return Object.freeze(value.map(freezeBuiltinValue));
+    if (value && typeof value === 'object') {
+        return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, item]) => [key, freezeBuiltinValue(item)])));
+    }
+    return value;
+}
 
 /**
  * Endpoint data structure
  * @typedef {Object} Endpoint
- * @property {string} name - Endpoint name (user defined)
+ * @property {string} name - Endpoint name used in direction configurations
  * @property {string} url - API base URL (v1 format, excluding /chat/completions)
  * @property {string} key - API key
  * @property {string[]} models - List of available models
  * @property {string[]} remoteModels - Last fetched remote model list, memory only
  * @property {Object} extraParams - Extra API parameters
+ * @property {boolean} [builtin] - Runtime-only built-in endpoint, not editable
+ * @property {string} [providerId] - Runtime-only identity from the engine registry
  */
 
 /**
@@ -51,10 +70,64 @@ class EndpointManager {
 
         // Load from settings
         this._loadFromSettings();
+        const builtinConfigChanged = this._registerBuiltinEndpoints();
 
-        if (this._hasPersistedRemoteModels) {
+        if (this._hasPersistedRemoteModels || builtinConfigChanged) {
             this._saveToSettings();
         }
+    }
+
+    _registerBuiltinEndpoints() {
+        let changed = false;
+        for (const engine of listBuiltinEngines()) {
+            if (this._registerBuiltinEndpoint(engine)) changed = true;
+        }
+        return changed;
+    }
+
+    _registerBuiltinEndpoint(engine) {
+        const definition = engine.builtin;
+        const baseName = definition.name;
+        const configs = [this.receiveConfig, this.sendConfig, this.fallbackConfig];
+        const occupiedNames = new Set(Array.from(this.endpoints.keys(), name => name.toLowerCase()));
+        // A saved alias stays stable even after the conflicting custom endpoint is removed.
+        let name = configs.map(config => config.endpoint)
+            .find(candidate => isBuiltinEndpointName(candidate, baseName) && !occupiedNames.has(candidate.trim().toLowerCase()));
+        if (name) {
+            name = name.trim().toLowerCase();
+        } else {
+            const alias = `builtin:${baseName}`;
+            name = occupiedNames.has(baseName) ? alias : baseName;
+            let suffix = 1;
+            while (occupiedNames.has(name)) name = `${alias}-${suffix++}`;
+        }
+
+        const models = freezeBuiltinValue(definition.models || []);
+        this.endpoints.set(name, Object.freeze({
+            name,
+            builtin: true,
+            providerId: engine.providerId,
+            url: definition.url || '',
+            key: definition.key || '',
+            models,
+            remoteModels: Object.freeze([]),
+            extraParams: freezeBuiltinValue(definition.extraParams || {})
+        }));
+
+        let changed = false;
+        for (const config of configs) {
+            if (!isBuiltinEndpointName(config.endpoint, baseName) || occupiedNames.has(config.endpoint.trim().toLowerCase())) continue;
+            if (config.endpoint !== name) {
+                config.endpoint = name;
+                changed = true;
+            }
+            const model = engine.supportsModels ? (models.includes(config.model) ? config.model : models[0] || '') : '';
+            if (config.model !== model) {
+                config.model = model;
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     /**
@@ -115,6 +188,7 @@ class EndpointManager {
         // Convert Map to plain object
         const endpointsObj = {};
         for (const [name, endpoint] of this.endpoints) {
+            if (endpoint.builtin) continue;
             endpointsObj[name] = {
                 url: endpoint.url,
                 key: endpoint.key,
@@ -139,24 +213,33 @@ class EndpointManager {
      * @returns {{success: boolean, message?: string, config?: Object}}
      */
     _buildConfig(endpointName, modelName, currentConfig = { endpoint: 'google', model: '' }) {
-        if (!endpointName) {
+        if (typeof endpointName !== 'string' || !endpointName.trim()) {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        const normalizedName = endpointName.trim().toLowerCase();
+        let normalizedName = endpointName.trim().toLowerCase();
+        const endpoint = normalizedName === 'google' ? null : this.getEndpoint(endpointName);
 
         // Validate endpoint exists (google is built-in)
-        if (normalizedName !== 'google' && !this.endpoints.has(normalizedName)) {
+        if (normalizedName !== 'google' && !endpoint) {
             return { success: false, message: 'endpointNotFound' };
         }
+        if (endpoint) normalizedName = endpoint.name;
 
         const normalizedModel = typeof modelName === 'string' ? modelName.trim() : '';
         let finalModel = '';
         if (normalizedName !== 'google') {
-            const endpoint = this.endpoints.get(normalizedName);
+            if (!this.supportsModels(endpoint)) {
+                if (normalizedModel) return { success: false, message: 'builtinEndpointNoModels' };
+                return { success: true, config: { endpoint: normalizedName, model: '' } };
+            }
+            if (endpoint.builtin && normalizedModel && !endpoint.models.includes(normalizedModel)) {
+                return { success: false, message: 'modelNotFound' };
+            }
             if (normalizedModel) {
                 finalModel = normalizedModel;
-            } else if (normalizedName === currentConfig.endpoint && currentConfig.model) {
+            } else if (normalizedName === currentConfig.endpoint && currentConfig.model &&
+                (!endpoint.builtin || endpoint.models.includes(currentConfig.model))) {
                 // Same endpoint clicked without model specified, keep current model
                 finalModel = currentConfig.model;
             } else if (endpoint.models.length > 0) {
@@ -319,9 +402,12 @@ class EndpointManager {
         if (normalizedName === 'google') {
             return { success: false, message: 'endpointNameReserved' };
         }
+        if (listBuiltinEngines().some(engine => isBuiltinEndpointName(normalizedName, engine.builtin.name))) {
+            return { success: false, message: 'builtinEndpointReadOnly' };
+        }
 
         // Check if already exists
-        if (this.endpoints.has(normalizedName)) {
+        if (this.getEndpoint(normalizedName)) {
             return { success: false, message: 'endpointExists' };
         }
 
@@ -358,15 +444,20 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        const normalizedName = name.trim().toLowerCase();
+        let normalizedName = name.trim().toLowerCase();
 
         if (normalizedName === 'google') {
             return { success: false, message: 'endpointNameReserved' };
         }
 
-        if (!this.endpoints.has(normalizedName)) {
+        const endpoint = this.getEndpoint(name);
+        if (!endpoint) {
             return { success: false, message: 'endpointNotFound' };
         }
+        if (endpoint.builtin) {
+            return { success: false, message: 'builtinEndpointReadOnly' };
+        }
+        normalizedName = endpoint.name;
 
         // Check if in use
         if (this.receiveConfig.endpoint === normalizedName) {
@@ -396,12 +487,15 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        const normalizedName = name.trim().toLowerCase();
-        const endpoint = this.endpoints.get(normalizedName);
+        const endpoint = this.getEndpoint(name);
 
         if (!endpoint) {
             return { success: false, message: 'endpointNotFound' };
         }
+        if (endpoint.builtin) {
+            return { success: false, message: 'builtinEndpointReadOnly' };
+        }
+        const normalizedName = endpoint.name;
 
         // Apply updates
         if (updates.url !== undefined) {
@@ -437,12 +531,22 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        const normalizedName = name.trim().toLowerCase();
-        const endpoint = this.endpoints.get(normalizedName);
+        let normalizedName = name.trim().toLowerCase();
+        if (normalizedName === 'google') {
+            return { success: false, message: 'builtinEndpointNoModels' };
+        }
+        const endpoint = this.getEndpoint(name);
 
         if (!endpoint) {
             return { success: false, message: 'endpointNotFound' };
         }
+        if (!this.supportsModels(endpoint)) {
+            return { success: false, message: 'builtinEndpointNoModels' };
+        }
+        if (endpoint.builtin) {
+            return { success: false, message: 'builtinEndpointReadOnly' };
+        }
+        normalizedName = endpoint.name;
 
         const modelList = this._applyEndpointModels(normalizedName, models);
 
@@ -464,15 +568,22 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        const normalizedName = name.trim().toLowerCase();
+        let normalizedName = name.trim().toLowerCase();
         if (normalizedName === 'google') {
             return { success: false, message: 'builtinEndpointNoModels' };
         }
 
-        const endpoint = this.endpoints.get(normalizedName);
+        const endpoint = this.getEndpoint(name);
         if (!endpoint) {
             return { success: false, message: 'endpointNotFound' };
         }
+        if (!this.supportsModels(endpoint)) {
+            return { success: false, message: 'builtinEndpointNoModels' };
+        }
+        if (endpoint.builtin) {
+            return { success: false, message: 'builtinEndpointReadOnly' };
+        }
+        normalizedName = endpoint.name;
 
         if (!endpoint.url) {
             return { success: false, message: 'endpointUrlRequired' };
@@ -547,15 +658,22 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        const normalizedName = name.trim().toLowerCase();
+        let normalizedName = name.trim().toLowerCase();
         if (normalizedName === 'google') {
             return { success: false, message: 'builtinEndpointNoModels' };
         }
 
-        const endpoint = this.endpoints.get(normalizedName);
+        const endpoint = this.getEndpoint(name);
         if (!endpoint) {
             return { success: false, message: 'endpointNotFound' };
         }
+        if (!this.supportsModels(endpoint)) {
+            return { success: false, message: 'builtinEndpointNoModels' };
+        }
+        if (endpoint.builtin) {
+            return { success: false, message: 'builtinEndpointReadOnly' };
+        }
+        normalizedName = endpoint.name;
 
         const normalizedModel = typeof model === 'string' ? model.trim() : '';
         if (!normalizedModel) {
@@ -587,15 +705,22 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        const normalizedName = name.trim().toLowerCase();
+        let normalizedName = name.trim().toLowerCase();
         if (normalizedName === 'google') {
             return { success: false, message: 'builtinEndpointNoModels' };
         }
 
-        const endpoint = this.endpoints.get(normalizedName);
+        const endpoint = this.getEndpoint(name);
         if (!endpoint) {
             return { success: false, message: 'endpointNotFound' };
         }
+        if (!this.supportsModels(endpoint)) {
+            return { success: false, message: 'builtinEndpointNoModels' };
+        }
+        if (endpoint.builtin) {
+            return { success: false, message: 'builtinEndpointReadOnly' };
+        }
+        normalizedName = endpoint.name;
 
         const normalizedModel = typeof model === 'string' ? model.trim() : '';
         if (!normalizedModel) {
@@ -620,7 +745,29 @@ class EndpointManager {
         };
     }
 
+    /** Save a selection atomically so a failed write cannot change the active endpoint. */
+    _commitDirectionConfig(direction, config) {
+        const configKey = `${direction}Config`;
+        const previousConfig = this[configKey];
+        const settings = this.mod.settings;
+        const previousSettings = ['endpoints', 'receive', 'send', 'fallback'].map(key => ({
+            key,
+            exists: Object.prototype.hasOwnProperty.call(settings, key),
+            value: settings[key]
+        }));
 
+        this[configKey] = config;
+        try {
+            this._saveToSettings();
+        } catch (error) {
+            this[configKey] = previousConfig;
+            for (const { key, exists, value } of previousSettings) {
+                if (exists) settings[key] = value;
+                else delete settings[key];
+            }
+            throw error;
+        }
+    }
 
     /**
      * Internal method to set direction config
@@ -638,14 +785,7 @@ class EndpointManager {
         }
 
         const config = result.config;
-
-        if (direction === 'receive') {
-            this.receiveConfig = config;
-        } else {
-            this.sendConfig = config;
-        }
-
-        this._saveToSettings();
+        this._commitDirectionConfig(direction, config);
 
         const messageKey = direction === 'receive' ? 'receiveEndpointSet' : 'sendEndpointSet';
         return {
@@ -670,10 +810,7 @@ class EndpointManager {
         }
 
         const config = result.config;
-
-        this.fallbackConfig = config;
-
-        this._saveToSettings();
+        this._commitDirectionConfig('fallback', config);
 
         return {
             success: true,
@@ -721,9 +858,28 @@ class EndpointManager {
      * @returns {Endpoint|null}
      */
     getEndpoint(name) {
-        if (!name) return null;
-        const normalizedName = name.trim().toLowerCase();
-        return this.endpoints.get(normalizedName) || null;
+        if (typeof name !== 'string' || !name.trim()) return null;
+        const trimmedName = name.trim();
+        const normalizedName = trimmedName.toLowerCase();
+        return this.endpoints.get(trimmedName) || this.endpoints.get(normalizedName) ||
+            Array.from(this.endpoints.values()).find(endpoint => endpoint.name.toLowerCase() === normalizedName) || null;
+    }
+
+    /** Built-in webpage engines and Google have no selectable model. */
+    supportsModels(nameOrEndpoint) {
+        const endpoint = typeof nameOrEndpoint === 'string' ? this.getEndpoint(nameOrEndpoint) : nameOrEndpoint;
+        if (!endpoint) return false;
+        return !endpoint.builtin || Boolean(getEngine(endpoint.providerId)?.supportsModels);
+    }
+
+    getEndpointDisplayName(nameOrEndpoint, t = null) {
+        if (typeof nameOrEndpoint === 'string' && nameOrEndpoint.trim().toLowerCase() === 'google') {
+            return t ? t('googleTranslate') : 'Google';
+        }
+        const endpoint = typeof nameOrEndpoint === 'string' ? this.getEndpoint(nameOrEndpoint) : nameOrEndpoint;
+        if (!endpoint) return typeof nameOrEndpoint === 'string' ? nameOrEndpoint : '';
+        const engine = endpoint.builtin ? getEngine(endpoint.providerId) : null;
+        return engine ? (t ? t(engine.displayNameKey) : engine.displayName) : endpoint.name;
     }
 
     /**
@@ -780,15 +936,18 @@ class EndpointManager {
             return { endpoint: null, model: '', isGoogle: true };
         }
 
-        const endpoint = this.endpoints.get(config.endpoint);
+        const endpoint = this.getEndpoint(config.endpoint);
         if (!endpoint) {
             // Endpoint not found, fallback to Google
             return { endpoint: null, model: '', isGoogle: true };
         }
+        if (!this.supportsModels(endpoint)) {
+            return { endpoint, model: '', isGoogle: false };
+        }
 
-        // If no model specified but endpoint has model list, use the first one
+        // Missing models and unsupported built-in models use the first available model.
         let model = config.model;
-        if (!model && endpoint.models.length > 0) {
+        if ((!model || (endpoint.builtin && !endpoint.models.includes(model))) && endpoint.models.length > 0) {
             model = endpoint.models[0];
         }
 
@@ -832,13 +991,14 @@ class EndpointManager {
             return 'Google';
         }
 
-        const endpoint = this.endpoints.get(config.endpoint);
+        const endpoint = this.getEndpoint(config.endpoint);
         if (!endpoint) {
             return 'Google';
         }
 
-        const model = config.model || (endpoint.models[0] || '');
-        return model ? `${endpoint.name}:${model}` : endpoint.name;
+        const model = this.supportsModels(endpoint) ? (config.model || endpoint.models[0] || '') : '';
+        const displayName = this.getEndpointDisplayName(endpoint);
+        return model ? `${displayName}:${model}` : displayName;
     }
 
     /**
@@ -866,13 +1026,14 @@ class EndpointManager {
             return 'Google';
         }
 
-        const endpoint = this.endpoints.get(this.fallbackConfig.endpoint);
+        const endpoint = this.getEndpoint(this.fallbackConfig.endpoint);
         if (!endpoint) {
             return 'Google';
         }
 
-        const model = this.fallbackConfig.model || (endpoint.models[0] || '');
-        return model ? `${endpoint.name}:${model}` : endpoint.name;
+        const model = this.supportsModels(endpoint) ? (this.fallbackConfig.model || endpoint.models[0] || '') : '';
+        const displayName = this.getEndpointDisplayName(endpoint);
+        return model ? `${displayName}:${model}` : displayName;
     }
 
     /**

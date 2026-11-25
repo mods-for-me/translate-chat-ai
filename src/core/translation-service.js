@@ -5,19 +5,46 @@
  * 
  * Responsibilities:
  * - Coordinating endpoint manager and cache manager
- * - Execute AI translation and Google translation
+ * - Dispatch translation to registered engines
  * - Handle translation errors and fallback logic
  */
 
 'use strict';
 
-const { defaultCacheManager } = require('../managers/cache-manager');
 const { handleTranslationError } = require('../utils/error-handler');
-const { requestWithTimeout } = require('../utils/request-timeout');
-const LanguageDetect = require('../../lib/language-detector');
+const {
+    TRANSLATION_REQUEST_TIMEOUT_MS, TRANSLATION_FALLBACK_TIMEOUT_MS,
+    TRANSLATION_TASK_TIMEOUT_MS, TRANSLATION_TASK_TIMEOUT_CODE,
+    assertActiveControl, isCancelledError, getRemainingTime, runWithTimeout
+} = require('../utils/request-timeout');
+const { normalizeLanguageCode, isChineseLanguageCode } = require('../utils/language-codes');
+const ai = require('./engine/ai-engine');
+const google = require('./engine/google');
+const builtinEngines = [
+    require('./engine/bilibili'),
+    require('./engine/microsoft'),
+    require('./engine/lara'),
+    require('./engine/alibaba'),
+    require('./engine/yandex'),
+    require('./engine/doubao-web')
+];
+const engines = new Map([ai, google, ...builtinEngines].map(engine => [engine.providerId, engine]));
 
-// Initialize language detector
-const lngDetector = new LanguageDetect();
+function getEngine(providerId) {
+    return engines.get(providerId) || ai;
+}
+
+function listBuiltinEngines() {
+    return builtinEngines.slice();
+}
+
+function getProviderId(endpointInfo) {
+    if (endpointInfo?.isGoogle) return 'google';
+    const endpoint = endpointInfo?.endpoint;
+    const engine = engines.get(endpoint?.providerId);
+    if (endpoint?.builtin === true && engine?.builtin && endpoint.url === engine.builtin.url) return engine.providerId;
+    return 'ai';
+}
 
 // Supported languages list - single source of truth
 const AVAILABLE_LANGUAGES = [
@@ -27,21 +54,8 @@ const AVAILABLE_LANGUAGES = [
     'ku', 'lo', 'lt', 'lv', 'ml', 'mr', 'ms', 'nl', 'no', 'or',
     'pa', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'sq', 'sr', 'sv',
     'ta', 'te', 'th', 'tl', 'tr', 'uk', 'ur', 'vi', 'yo',
-    'zh', 'zh-TW', 'auto'
+    'zh-Hans', 'zh-Hant', 'auto'
 ];
-
-// AI translation system prompt
-const AI_PROMPT = `As a veteran TERA player with extensive experience on the RU, EU, NA, KR, JP and TW servers, you are acting as a translation plugin assistant.
-Your task is to translate real-time in-game chat messages according to the following rules:
-1. Above all, translation accuracy is the top priority.
-2. Translation style:
-Use the natural communication style of MMORPG players.
-Prefer concise and colloquial wording.
-Do not over-translate.
-3. Do not add quotes, explanations, or notes.
-4. Output ONLY the translation.`;
-
-const CHROME_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 
 /**
  * Translation service class
@@ -52,9 +66,12 @@ class TranslationService {
      * @param {Object} i18n - I18n instance (optional)
      */
     constructor(endpointManager, i18n = null) {
+        const { defaultCacheManager } = require('../managers/cache-manager');
+        const { detectLanguage } = require('../../lib/language-detector/lib/language-detector');
         this.endpointManager = endpointManager;
         this.i18n = i18n;
         this.cacheManager = defaultCacheManager;
+        this._detectLanguage = detectLanguage;
         this.thinkingConfig = {
             receiveMode: 'off',
             sendMode: 'off',
@@ -157,10 +174,19 @@ class TranslationService {
      * @returns {string}
      */
     _getProviderName(endpointInfo) {
+        if (!endpointInfo) return 'unknown';
         if (endpointInfo.isGoogle) {
             return 'Google';
         }
-        return endpointInfo.model || endpointInfo.endpoint?.name || 'unknown';
+        if (endpointInfo.model) return endpointInfo.model;
+        const providerId = getProviderId(endpointInfo);
+        if (providerId !== 'ai') {
+            const engine = getEngine(providerId);
+            return this.i18n && engine.displayNameKey
+                ? this.i18n.t(engine.displayNameKey)
+                : engine.displayName;
+        }
+        return endpointInfo.endpoint?.name || 'unknown';
     }
 
     /**
@@ -183,34 +209,47 @@ class TranslationService {
         return primaryName === fallbackName && primaryModel === fallbackModel;
     }
 
-    /**
-     * Translate using endpoint info (Google or AI)
-     * @private
-     */
-    async _translateWithEndpointInfo(text, targetLang, sourceLang, endpointInfo, contextOptions = {}, direction = 'receive') {
-        const providerName = this._getProviderName(endpointInfo);
-        if (endpointInfo.isGoogle) {
-            return {
-                text: await this._translateWithGoogle(text, targetLang, sourceLang),
-                provider: providerName
-            };
-        }
-
+    getChatEndpoints(direction) {
+        const copy = info => info ? JSON.parse(JSON.stringify(info)) : null;
+        const primary = copy(direction === 'send'
+            ? this.endpointManager.getSendEndpointInfo()
+            : this.endpointManager.getReceiveEndpointInfo());
+        const fallback = copy(this._getFallbackEndpointInfo());
         return {
-            text: await this._translateWithAI(
-                text,
-                targetLang,
-                sourceLang,
-                endpointInfo.endpoint,
-                endpointInfo.model,
-                contextOptions,
-                direction
-            ),
-            provider: providerName
+            primary,
+            fallback: fallback && !this._isSameEndpointInfo(primary, fallback) ? fallback : null,
+            thinkingConfig: { ...this.thinkingConfig }
         };
     }
 
-
+    /**
+     * Translate using the provider captured with the message.
+     * @private
+     */
+    async _translateWithEndpointInfo(text, targetLang, sourceLang, endpointInfo, contextOptions = {}, direction = 'receive', control = null, thinkingConfig = this.thinkingConfig) {
+        assertActiveControl(control);
+        const providerName = this._getProviderName(endpointInfo);
+        const providerId = getProviderId(endpointInfo);
+        let translatedText;
+        if (providerId === 'google') {
+            translatedText = await this._translateWithGoogle(text, targetLang, sourceLang, control);
+        } else {
+            translatedText = await getEngine(providerId).translate({
+                text,
+                targetLang,
+                sourceLang,
+                endpoint: endpointInfo.endpoint,
+                model: endpointInfo.model,
+                contextOptions,
+                direction,
+                thinkingConfig,
+                control,
+                logApiPayload: this._logApiPayload.bind(this)
+            });
+        }
+        assertActiveControl(control);
+        return { text: translatedText, provider: providerName };
+    }
 
     /**
      * Execute translation for receiving
@@ -221,8 +260,7 @@ class TranslationService {
      * @returns {Promise<{text: string, provider: string}>}
      */
     async translateForReceive(text, targetLang, sourceLang = 'auto', useCache = true, contextOptions = {}) {
-        const endpointInfo = this.endpointManager.getReceiveEndpointInfo();
-        return this._translate(text, targetLang, sourceLang, useCache, endpointInfo, 'receive', contextOptions);
+        return this._translate(text, targetLang, sourceLang, useCache, this.getChatEndpoints('receive'), 'receive', contextOptions);
     }
 
     /**
@@ -234,8 +272,7 @@ class TranslationService {
      * @returns {Promise<{text: string, provider: string}>}
      */
     async translateForSend(text, targetLang, sourceLang = 'auto', useCache = true, contextOptions = {}) {
-        const endpointInfo = this.endpointManager.getSendEndpointInfo();
-        return this._translate(text, targetLang, sourceLang, useCache, endpointInfo, 'send', contextOptions);
+        return this._translate(text, targetLang, sourceLang, useCache, this.getChatEndpoints('send'), 'send', contextOptions);
     }
 
     /**
@@ -247,31 +284,32 @@ class TranslationService {
      * @returns {Promise<string>}
      */
     async translate(text, targetLang, sourceLang = 'auto', useCache = true) {
-        // Default to using receive endpoint configuration
-        const endpointInfo = this.endpointManager.getReceiveEndpointInfo();
-        const result = await this._translate(text, targetLang, sourceLang, useCache, endpointInfo, 'receive');
+        const result = await this.translateForReceive(text, targetLang, sourceLang, useCache);
         return result.text;
     }
 
     /**
-     * Core translation implementation
-     * @private
+     * Translate one provider stage. The queue commits status in message order.
      */
-    async _translate(text, targetLang, sourceLang, useCache, endpointInfo, direction, contextOptions = {}) {
+    async translateAttempt({ text, targetLang, sourceLang = 'auto', useCache = true, endpointInfo, direction, contextOptions = {}, control = null, thinkingConfig = this.thinkingConfig, isFallback = false }) {
+        const timeoutMs = isFallback ? TRANSLATION_FALLBACK_TIMEOUT_MS : TRANSLATION_REQUEST_TIMEOUT_MS;
+        control = control || {
+            deadlineAt: Date.now() + timeoutMs,
+            timeoutMs
+        };
+        assertActiveControl(control);
+        sourceLang = normalizeLanguageCode(sourceLang);
+        targetLang = normalizeLanguageCode(targetLang);
         // Language detection for skip logic
-        const detectedLanguage = lngDetector.detect(text, 1);
-        const detectedLangCode = detectedLanguage[0] ? detectedLanguage[0][0] : null;
+        const detectedLangCode = this._detectLanguage(text);
 
         // Skip translation if detected language matches target language
         if (detectedLangCode && detectedLangCode === targetLang) {
-            this._setState(direction);
             return { text, provider: 'Skip' };
         }
 
         // Chinese simplified/traditional interoperability - skip translation
-        const isChineseVariant = (lang) => lang === 'zh' || lang === 'zh-TW';
-        if (detectedLangCode && isChineseVariant(detectedLangCode) && isChineseVariant(targetLang)) {
-            this._setState(direction);
+        if (detectedLangCode && isChineseLanguageCode(detectedLangCode) && isChineseLanguageCode(targetLang)) {
             return { text, provider: 'Skip' };
         }
 
@@ -284,331 +322,172 @@ class TranslationService {
         const cacheKey = this.cacheManager.generateKey(text, sourceLang, targetLang, direction);
 
         if (useCache) {
+            assertActiveControl(control);
             const cachedResult = this.cacheManager.get(cacheKey);
             if (cachedResult) {
-                this._setState(direction);
                 return { text: cachedResult, provider: 'Cache' };
             }
         }
 
-        const fallbackInfo = this._getFallbackEndpointInfo();
-        const shouldFallback = fallbackInfo && !this._isSameEndpointInfo(endpointInfo, fallbackInfo);
-        const translateFunc = this._getTranslateFunc();
-
-        try {
-            const result = await this._translateWithEndpointInfo(text, targetLang, sourceLang, endpointInfo, contextOptions, direction);
-            if (useCache && result.text) {
-                this.cacheManager.set(cacheKey, result.text);
-            }
-            this._setState(direction, { model: result.provider });
-            return { text: result.text, provider: result.provider };
-        } catch (error) {
-            const providerName = this._getProviderName(endpointInfo);
-            const errorInfo = handleTranslationError(error, providerName, translateFunc);
-
-            if (shouldFallback) {
-                console.warn(`Translation failed for ${direction}, trying fallback:`, error.message);
-                try {
-                    const fallbackResult = await this._translateWithEndpointInfo(text, targetLang, sourceLang, fallbackInfo, contextOptions, 'fallback');
-                    if (useCache && fallbackResult.text) {
-                        this.cacheManager.set(cacheKey, fallbackResult.text);
-                    }
-                    this._setState(direction, {
-                        model: fallbackResult.provider,
-                        errorType: errorInfo.type,
-                        usedFallback: true,
-                        primaryModel: providerName,
-                        primaryErrorType: errorInfo.type
-                    });
-                    return {
-                        text: fallbackResult.text,
-                        provider: fallbackResult.provider,
-                        usedFallback: true,
-                        primaryProvider: providerName,
-                        primaryErrorType: errorInfo.type
-                    };
-                } catch (fallbackError) {
-                    const fallbackProviderName = this._getProviderName(fallbackInfo);
-                    const fallbackErrorInfo = handleTranslationError(fallbackError, fallbackProviderName, translateFunc);
-                    const combinedErrorType = this._formatFallbackFailure(
-                        providerName,
-                        errorInfo.type,
-                        fallbackProviderName,
-                        fallbackErrorInfo.type
-                    );
-                    this._setState(direction, {
-                        model: providerName,
-                        errorType: combinedErrorType,
-                        primaryModel: providerName,
-                        primaryErrorType: errorInfo.type,
-                        fallbackModel: fallbackProviderName,
-                        fallbackErrorType: fallbackErrorInfo.type
-                    });
-
-                    fallbackError.primaryProvider = providerName;
-                    fallbackError.primaryErrorType = errorInfo.type;
-                    fallbackError.fallbackProvider = fallbackProviderName;
-                    fallbackError.fallbackErrorType = fallbackErrorInfo.type;
-
-                    console.error(`Translation failed for ${direction} (fallback):`, fallbackError.message);
-                    throw fallbackError;
-                }
-            }
-
-            this._setState(direction, {
-                model: providerName,
-                errorType: errorInfo.type
-            });
-
-            console.error(`Translation failed for ${direction}:`, error.message);
-            throw error;
+        const result = await this._translateWithEndpointInfo(
+            text, targetLang, sourceLang, endpointInfo, contextOptions,
+            isFallback ? 'fallback' : direction, control, thinkingConfig
+        );
+        assertActiveControl(control);
+        if (typeof result.text !== 'string' || !result.text.trim()) {
+            throw new Error('Invalid translation response');
         }
+        if (useCache && result.text) {
+            assertActiveControl(control);
+            this.cacheManager.set(cacheKey, result.text);
+        }
+        return result;
     }
 
-    /**
-     * Build AI translation prompt
-     * @private
-     */
-    _buildTranslationPrompt(text, targetLang, sourceLang, contextOptions = {}) {
-        const contextHistory = Array.isArray(contextOptions.contextHistory)
-            ? contextOptions.contextHistory
-            : [];
-        const includeContext = contextOptions.includeContext === true || contextHistory.length > 0;
-        let prompt = '[Context: TERA in-game chat window]\n';
-
-        if (includeContext) {
-            if (contextOptions.myName) {
-                prompt += `[Plugin user: ${contextOptions.myName}]\n`;
-            }
-
-            if (contextOptions.channelName) {
-                prompt += `[Channel: ${contextOptions.channelName}]\n`;
-            }
-
-            prompt += '[Recent Chat History]\n';
-
-            if (contextHistory.some(entry => entry && entry.originalMessage)) {
-                prompt += 'Note "->" appears in chat history, it means "original -> translated".\n';
-            }
-
-            if (contextHistory.length > 0) {
-                prompt += contextHistory.map(entry => {
-                    const name = entry.name || 'Unknown';
-                    if (entry.originalMessage) {
-                        return `[${name}]: ${entry.originalMessage} -> ${entry.message}`;
-                    }
-                    return `[${name}]: ${entry.message}`;
-                }).join('\n');
-                prompt += '\n\n';
-            } else {
-                prompt += '\n';
-            }
-        }
-
-        prompt += `[Translate Current Message: ${sourceLang} -> ${targetLang}]\n`;
-
-        if (includeContext) {
-            if (contextOptions.senderName) {
-                prompt += `Sender: ${contextOptions.senderName}\n`;
-            }
-        }
-
-        prompt += `Text:
-"""
-${text}
-"""
-Translation:`;
-
-        return prompt;
-    }
-
-    _isDeepSeekV4Endpoint(endpoint, model) {
-        const modelName = String(model || '').toLowerCase();
-        return modelName.includes('deepseek-v4');
-    }
-
-    _getThinkingParams(endpoint, model, direction) {
-        const normalizedDirection = ['send', 'fallback'].includes(direction) ? direction : 'receive';
-        const configKey = normalizedDirection === 'send'
-            ? 'sendMode'
-            : (normalizedDirection === 'fallback' ? 'fallbackMode' : 'receiveMode');
-        const mode = this.thinkingConfig[configKey] || 'off';
-
-        if (mode !== 'off' || !this._isDeepSeekV4Endpoint(endpoint, model)) {
-            return {};
-        }
-
-        return {
-            thinking: { type: 'disabled' }
-        };
-    }
-
-    /**
-     * Translate using AI endpoint
-     * @private
-     */
-    async _translateWithAI(text, targetLang, sourceLang, endpoint, model, contextOptions = {}, direction = 'receive') {
-        if (!endpoint || !endpoint.url) {
-            throw new Error('Endpoint URL not configured');
-        }
-
-        if (!endpoint.key) {
-            throw new Error('Endpoint API key not configured');
-        }
-
-        if (!model) {
-            throw new Error('Model not specified');
-        }
-
-        const translationPrompt = this._buildTranslationPrompt(text, targetLang, sourceLang, contextOptions);
-
-        const requestBody = {
-            model: model,
-            messages: [
-                { role: 'system', content: AI_PROMPT },
-                { role: 'user', content: translationPrompt }
-            ],
-            temperature: 1,
-            ...endpoint.extraParams,
-            ...this._getThinkingParams(endpoint, model, direction)
-        };
-
-        const apiUrl = `${endpoint.url}/chat/completions`;
-
-        this._logApiPayload('Request', {
-            model,
-            body: requestBody
-        });
-
-        let response;
-        try {
-            response = await requestWithTimeout(apiUrl, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${endpoint.key}`,
-                    'User-Agent': CHROME_USER_AGENT
-                },
-                body: JSON.stringify(requestBody)
-            });
-        } catch (error) {
-            this._logApiPayload('Request Failed', {
-                model,
-                error: error.message || String(error)
-            });
-            throw error;
-        }
-
-        if (!response.ok) {
-            let errorBody = {};
+    async translateTask(options, control = null, meta = {}) {
+        const run = async parentControl => {
+            assertActiveControl(parentControl);
+            Object.assign(meta, { usedFallback: false, primaryError: null, fallbackError: null });
+            const { endpoints, ...attemptOptions } = options;
+            const attempt = (endpointInfo, isFallback, timeoutMs) => runWithTimeout(childControl => this.translateAttempt({
+                ...attemptOptions,
+                endpointInfo,
+                thinkingConfig: endpoints.thinkingConfig,
+                isFallback,
+                control: childControl
+            }), timeoutMs, parentControl);
             try {
-                errorBody = await response.json();
-            } catch (e) {
-                // Ignore parsing error
+                return await attempt(endpoints.primary, false, TRANSLATION_REQUEST_TIMEOUT_MS);
+            } catch (error) {
+                assertActiveControl(parentControl);
+                if (isCancelledError(error) || error.code === TRANSLATION_TASK_TIMEOUT_CODE) throw error;
+                meta.primaryError = error;
+                if (!endpoints.fallback) throw error;
+                meta.usedFallback = true;
+                console.warn(`Translation failed for ${options.direction}, trying fallback:`, error.message);
             }
+            try {
+                return await attempt(endpoints.fallback, true, TRANSLATION_FALLBACK_TIMEOUT_MS);
+            } catch (error) {
+                assertActiveControl(parentControl);
+                if (isCancelledError(error) || error.code === TRANSLATION_TASK_TIMEOUT_CODE) throw error;
+                meta.fallbackError = error;
+                throw error;
+            }
+        };
+        const reuseDeadline = Number.isFinite(control?.deadlineAt) &&
+            getRemainingTime(control, TRANSLATION_TASK_TIMEOUT_MS) <= TRANSLATION_TASK_TIMEOUT_MS;
+        return reuseDeadline
+            ? run(control)
+            : runWithTimeout(run, TRANSLATION_TASK_TIMEOUT_MS, control, TRANSLATION_TASK_TIMEOUT_CODE);
+    }
 
-            this._logApiPayload('Error Response', {
-                model,
-                status: response.status,
-                statusText: response.statusText || '',
-                body: errorBody
+    recordQueueOutcome(direction, { result, error, primaryError, fallbackError, usedFallback = false, primaryProvider = 'unknown', fallbackProvider = 'unknown' }) {
+        const failure = error?.code === TRANSLATION_TASK_TIMEOUT_CODE ? error : fallbackError || error || primaryError;
+        if (isCancelledError(failure)) return failure;
+        const translateFunc = this._getTranslateFunc();
+        const primaryErrorType = primaryError
+            ? handleTranslationError(primaryError, primaryProvider, translateFunc).type
+            : '';
+
+        if (result) {
+            if (primaryError) {
+                this._setState(direction, {
+                    model: result.provider,
+                    errorType: primaryErrorType,
+                    usedFallback: true,
+                    primaryModel: primaryProvider,
+                    primaryErrorType
+                });
+                return { ...result, usedFallback: true, primaryProvider, primaryErrorType };
+            }
+            this._setState(direction, ['Skip', 'Cache'].includes(result.provider) ? {} : { model: result.provider });
+            return result;
+        }
+
+        if (failure.code === TRANSLATION_TASK_TIMEOUT_CODE) {
+            const errorType = handleTranslationError(failure, primaryProvider, translateFunc).type;
+            const fallbackErrorType = fallbackError
+                ? handleTranslationError(fallbackError, fallbackProvider, translateFunc).type
+                : '';
+            this._setState(direction, {
+                model: primaryProvider,
+                errorType,
+                usedFallback: false,
+                primaryModel: primaryError ? primaryProvider : '',
+                primaryErrorType,
+                fallbackModel: usedFallback ? fallbackProvider : '',
+                fallbackErrorType
             });
-
-            const error = new Error(`HTTP Error ${response.status}: ${response.statusText || ''}`);
-            error.statusCode = response.status;
-            error.responseBody = errorBody;
-            throw error;
+            Object.assign(failure, {
+                primaryProvider,
+                primaryErrorType: primaryErrorType || errorType,
+                fallbackProvider,
+                fallbackErrorType,
+                errorType
+            });
+            return failure;
         }
 
-        const jsonBody = await response.json();
-
-        this._logApiPayload('Response', {
-            model,
-            status: response.status,
-            body: jsonBody
-        });
-
-        if (!jsonBody.choices?.[0]?.message?.content) {
-            throw new Error('Invalid AI translation response');
+        const primaryType = primaryErrorType || handleTranslationError(failure, primaryProvider, translateFunc).type;
+        if (fallbackError && primaryError) {
+            const fallbackErrorType = handleTranslationError(fallbackError, fallbackProvider, translateFunc).type;
+            const errorType = this._formatFallbackFailure(primaryProvider, primaryType, fallbackProvider, fallbackErrorType);
+            this._setState(direction, {
+                model: primaryProvider,
+                errorType,
+                primaryModel: primaryProvider,
+                primaryErrorType: primaryType,
+                fallbackModel: fallbackProvider,
+                fallbackErrorType
+            });
+            Object.assign(failure, { primaryProvider, primaryErrorType: primaryType, fallbackProvider, fallbackErrorType, errorType });
+        } else {
+            this._setState(direction, { model: primaryProvider, errorType: primaryType });
+            Object.assign(failure, { primaryProvider, primaryErrorType: primaryType, errorType: primaryType });
         }
+        return failure;
+    }
 
-        return jsonBody.choices[0].message.content.trim();
+    async _translate(text, targetLang, sourceLang, useCache, endpoints, direction, contextOptions = {}) {
+        const primaryProvider = this._getProviderName(endpoints.primary);
+        const fallbackProvider = this._getProviderName(endpoints.fallback);
+        const options = { text, targetLang, sourceLang, useCache, direction, contextOptions, endpoints };
+        const meta = {};
+        try {
+            const result = await this.translateTask(options, null, meta);
+            return this.recordQueueOutcome(direction, { result, ...meta, primaryProvider, fallbackProvider });
+        } catch (error) {
+            if (isCancelledError(error)) throw error;
+            console.error(`Translation failed for ${direction}${meta.usedFallback ? ' (fallback)' : ''}:`, error.message);
+            throw this.recordQueueOutcome(direction, { error, ...meta, primaryProvider, fallbackProvider });
+        }
     }
 
     /**
      * Translate using Google (primary: GTX API, fallback: Dictionary API)
      * @private
      */
-    async _translateWithGoogle(text, targetLang, sourceLang) {
-        // Try GTX API first (more stable)
-        try {
-            return await this._googleGTX(text, targetLang, sourceLang);
-        } catch (e) {
-            // GTX API failed, try Dictionary API
-        }
-
-        // Fallback to Dictionary API
-        return await this._googleDict(text, targetLang, sourceLang);
+    async _translateWithGoogle(text, targetLang, sourceLang, control = null) {
+        const result = await getEngine('google').translate({ text, targetLang, sourceLang, control });
+        assertActiveControl(control);
+        return result;
     }
 
     /**
      * Google GTX API
      * @private
      */
-    async _googleGTX(text, targetLang, sourceLang) {
-        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sourceLang}&tl=${targetLang}&dt=t&q=${encodeURIComponent(text)}`;
-
-        const response = await requestWithTimeout(url, {
-            headers: {
-                'User-Agent': CHROME_USER_AGENT
-            }
-        });
-
-        if (!response.ok) {
-            const error = new Error(`Google GTX API Error ${response.status}`);
-            error.statusCode = response.status;
-            throw error;
-        }
-
-        const data = JSON.parse(await response.text());
-
-        if (!data || !data[0]) {
-            throw new Error('Invalid Google GTX response');
-        }
-
-        // Extract translation from nested array
-        return data[0].map(item => item[0]).filter(Boolean).join('');
+    async _googleGTX(text, targetLang, sourceLang, control = null) {
+        return getEngine('google').gtx({ text, targetLang, sourceLang, control });
     }
 
     /**
      * Google Dictionary API (fallback)
      * @private
      */
-    async _googleDict(text, targetLang, sourceLang) {
-        const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${sourceLang}&tl=${targetLang}&q=${encodeURIComponent(text)}`;
-
-        const response = await requestWithTimeout(url, {
-            headers: {
-                'User-Agent': CHROME_USER_AGENT
-            }
-        });
-
-        if (!response.ok) {
-            const error = new Error(`Google Dict API Error ${response.status}`);
-            error.statusCode = response.status;
-            throw error;
-        }
-
-        const data = JSON.parse(await response.text());
-
-        // Handle different response formats
-        if (Array.isArray(data)) {
-            return data[0] || '';
-        } else if (data.sentences) {
-            return data.sentences.map(s => s.trans).join('');
-        }
-
-        throw new Error('Invalid Google Dict response');
+    async _googleDict(text, targetLang, sourceLang, control = null) {
+        return getEngine('google').dict({ text, targetLang, sourceLang, control });
     }
 
     /**
@@ -682,4 +561,4 @@ Translation:`;
     }
 }
 
-module.exports = { TranslationService, AVAILABLE_LANGUAGES };
+module.exports = { TranslationService, AVAILABLE_LANGUAGES, getEngine, listBuiltinEngines, getProviderId };

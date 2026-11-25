@@ -1,5 +1,7 @@
 'use strict';
 
+const { normalizeLanguageCode } = require('./utils/language-codes');
+
 const DefaultSettings = {
   enabled: true,
   sourceLang: 'auto',
@@ -93,17 +95,21 @@ module.exports = function MigrateSettings(fromVersion, toVersion, settings) {
         migrated.context.sendMaxMessages = settings.context.maxMessages;
       }
     }
-    if (settings?.context?.enabled === false) {
-      migrated.context.receiveMaxMessages = 0;
-      migrated.context.sendMaxMessages = 0;
-    }
-    if (typeof settings?.useCache !== 'boolean' && typeof settings?.cache?.enabled === 'boolean') {
-      migrated.useCache = settings.cache.enabled;
-    }
+  }
+  if (settings?.context?.enabled === false) {
+    migrated.context.receiveMaxMessages = 0;
+    migrated.context.sendMaxMessages = 0;
+  }
+  if (typeof settings?.useCache !== 'boolean' && typeof settings?.cache?.enabled === 'boolean') {
+    migrated.useCache = settings.cache.enabled;
   }
   delete migrated.context.maxMessages;
   delete migrated.context.enabled;
   delete migrated.cache.enabled;
+
+  for (const key of ['sourceLang', 'targetLang', 'sendLang', 'interfaceLanguage']) {
+    migrated[key] = normalizeLanguageCode(migrated[key]);
+  }
 
   return migrated;
 };

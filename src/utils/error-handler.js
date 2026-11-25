@@ -1,12 +1,17 @@
 /**
  * error-handler.js
- * Error handling module - Simplified, only handles OpenAI compatible API error formats
+ * Translation error construction and display
  */
 
 'use strict';
 
-const TRANSLATION_REQUEST_TIMEOUT_CODE = 'TRANSLATION_REQUEST_TIMEOUT';
-const TRANSLATION_REQUEST_TIMEOUT_MS = 90000;
+const {
+  TRANSLATION_REQUEST_TIMEOUT_CODE,
+  TRANSLATION_QUEUE_TIMEOUT_CODE,
+  TRANSLATION_REQUEST_TIMEOUT_MS,
+  TRANSLATION_TASK_TIMEOUT_CODE,
+  TRANSLATION_TASK_TIMEOUT_MS
+} = require('./request-timeout');
 
 /**
  * Get translation error type
@@ -20,10 +25,20 @@ function getErrorType(e, provider = '', t = null) {
   const msg = String(e);
   let statusCode = e.statusCode || e.status || (e.response && e.response.status);
 
+  if (e.code === TRANSLATION_TASK_TIMEOUT_CODE) {
+    const timeoutMs = Number.isFinite(e.timeoutMs) ? e.timeoutMs : TRANSLATION_TASK_TIMEOUT_MS;
+    return translate('translationTaskTimeoutError', Math.round(timeoutMs / 1000));
+  }
   if (e.code === TRANSLATION_REQUEST_TIMEOUT_CODE) {
     const timeoutSeconds = Math.round((e.timeoutMs || TRANSLATION_REQUEST_TIMEOUT_MS) / 1000);
     return translate('translationRequestTimeoutError', timeoutSeconds);
   }
+  if (e.code === TRANSLATION_QUEUE_TIMEOUT_CODE) {
+    const timeoutSeconds = Math.round((e.timeoutMs || TRANSLATION_REQUEST_TIMEOUT_MS) / 1000);
+    return translate('translationQueueTimeoutError', timeoutSeconds);
+  }
+  if (e.code === 'CHAT_MESSAGE_DELIVERY_FAILED') return translate('chatMessageDeliveryFailed');
+  if (e.code === 'UNSUPPORTED_TARGET_LANGUAGE') return translate('unsupportedTargetLanguage', e.languageCode || '');
 
   // Attempt to extract HTTP status code from error message
   if (!statusCode) {
@@ -125,8 +140,31 @@ function handleTranslationError(error, provider = 'unknown', t = null) {
   };
 }
 
+function responseError(provider, body, statusCode = 502) {
+  const error = new Error(`${provider} translation response rejected`);
+  error.statusCode = Number.isInteger(statusCode) && statusCode >= 400 && statusCode <= 599 ? statusCode : 502;
+  error.responseBody = body;
+  return error;
+}
+
+function unsupportedTarget(provider, languageCode) {
+  const error = new Error(`${provider} does not support target language ${languageCode}`);
+  error.code = 'UNSUPPORTED_TARGET_LANGUAGE';
+  error.languageCode = languageCode;
+  error.statusCode = 400;
+  return error;
+}
+
+function translationText(value, provider) {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`Invalid ${provider} translation response`);
+  return value.trim();
+}
+
 module.exports = {
   getErrorType,
   getHttpErrorType,
-  handleTranslationError
+  handleTranslationError,
+  responseError,
+  unsupportedTarget,
+  translationText
 };

@@ -5,7 +5,7 @@
     "description": "Translates incoming and outgoing messages to another language using AI models.",
     "options": {
         "niceName": "translate-chat-ai",
-        "settingsVersion": 2,
+        "settingsVersion": 3,
         "settingsFile": "config.json",
         "settingsMigrator": "src/setting_migration.js"
     },
