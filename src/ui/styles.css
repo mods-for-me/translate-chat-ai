@@ -180,6 +180,8 @@ textarea { resize: vertical; min-height: 104px; line-height: 1.5; }
 .select-check { width: 13px; height: 13px; flex-shrink: 0; color: var(--primary); }
 
 .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 26px; }
+.switch-field { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--border); min-width: 0; }
+.switch-field .switch-label { font-size: 11px; font-weight: 400; color: var(--text); }
 .switch-label { cursor: pointer; }
 .switch { appearance: none; -webkit-appearance: none; position: relative; width: 30px; height: 17px; border-radius: 999px; border: 0; margin: 0; flex-shrink: 0; background: var(--track); cursor: pointer; transition: background-color var(--transition) var(--ease-out); }
 .switch::before { content: ""; position: absolute; width: 11px; height: 11px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform 220ms var(--ease-spring), width 130ms var(--ease-out); }
@@ -319,6 +321,31 @@ summary:hover { color: var(--text); }
 .result-label { font-size: 10.5px; color: var(--muted); margin-bottom: 2px; }
 
 .context-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.context-history-section { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
+.context-history-toggle { width: 100%; border: 0; background: transparent; padding: 4px 0; text-align: left; display: flex; align-items: center; gap: 8px; color: var(--text); }
+.context-history-toggle:hover { color: var(--primary-hover); }
+.context-history-section.expanded .endpoint-chevron { transform: rotate(90deg); color: var(--primary); }
+.context-history-toggle-text { min-width: 0; flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.context-history-title { font-size: 11.5px; font-weight: 500; color: var(--secondary); }
+.context-history-toggle:hover .context-history-title, .context-history-section.expanded .context-history-title { color: var(--text); }
+.context-history-panel { margin-top: 8px; padding-top: 10px; border-top: 1px dashed var(--border-strong); display: grid; gap: 8px; }
+.context-history-panel.entering { animation: panelReveal 220ms var(--ease-out) both; }
+.context-history-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.context-history-select { min-width: 180px; flex: 1; max-width: 320px; }
+.context-history-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.context-history-list { display: grid; gap: 0; border-top: 1px solid var(--border); }
+.context-history-empty { padding: 10px 0; }
+.context-history-item { padding: 8px 0; border-bottom: 1px solid var(--border); display: grid; gap: 5px; animation: rowFadeIn 180ms var(--ease-out) both; }
+.context-history-item:last-child { border-bottom: 0; }
+.context-history-item:hover { background: var(--row-hover); }
+.context-history-item-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.context-history-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.context-history-sender { font-size: 11.5px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
+.context-history-time { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.context-dir-own { color: var(--secondary); border-color: var(--border-strong); background: var(--primary-background); }
+.context-history-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.context-history-text { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--text); }
+.context-history-single { color: var(--text); }
 
 .overlay { position: fixed; inset: 34px 0 0; z-index: 20; background: rgba(25, 25, 23, .22); display: flex; align-items: center; justify-content: center; padding: 20px; }
 .overlay:not([hidden]) { animation: overlayFade 160ms var(--ease-out) both; }
@@ -361,7 +388,7 @@ summary:hover { color: var(--text); }
   .switch-tiles { gap: 8px 16px; }
   .switch-tile:not(:last-child) { padding-right: 16px; border-right: 0; }
   .switch-tile .switch-label { white-space: normal; }
-  .directions-grid, .cache-overview, .cache-result { grid-template-columns: 1fr; }
+  .directions-grid, .cache-overview, .cache-result, .context-history-pair { grid-template-columns: 1fr; }
   .direction { padding: 12px 0; border-right: 0; border-bottom: 1px solid var(--border); }
   .direction:last-child { border-bottom: 0; padding-bottom: 0; }
   .cache-overview { padding: 0; }

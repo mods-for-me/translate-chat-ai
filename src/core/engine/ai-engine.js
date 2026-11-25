@@ -15,7 +15,8 @@ Use the natural communication style of MMORPG players.
 Prefer concise and colloquial wording.
 Do not over-translate.
 3. Do not add quotes, explanations, or notes.
-4. Output ONLY the translation.`;
+4. Output ONLY the translation.
+Note "->" appears in chat history, it means "original -> translated".`;
 
 function buildTranslationPrompt(text, targetLang, sourceLang, contextOptions = {}) {
     targetLang = normalizeLanguageCode(targetLang);
@@ -36,10 +37,6 @@ function buildTranslationPrompt(text, targetLang, sourceLang, contextOptions = {
         }
 
         prompt += '[Recent Chat History]\n';
-
-        if (contextHistory.some(entry => entry && entry.originalMessage)) {
-            prompt += 'Note "->" appears in chat history, it means "original -> translated".\n';
-        }
 
         if (contextHistory.length > 0) {
             prompt += contextHistory.map(entry => {

@@ -13,7 +13,8 @@ const validSessionId = value => typeof value === 'string' &&
 const SERVICE_ACTIONS = new Set([
   'settings:set', 'endpoint:add', 'endpoint:update', 'endpoint:delete', 'endpoint:select', 'endpoint:test',
   'models:fetch', 'models:set', 'models:add', 'models:delete',
-  'cache:save', 'cache:search', 'cache:delete', 'apilog:toggle'
+  'cache:save', 'cache:search', 'cache:delete', 'apilog:toggle',
+  'context:history', 'context:clear'
 ]);
 
 // Each Translator owns its settings window, even with multiple game clients.

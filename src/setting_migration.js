@@ -42,7 +42,8 @@ const DefaultSettings = {
 
   context: {
     receiveMaxMessages: 0,
-    sendMaxMessages: 0
+    sendMaxMessages: 0,
+    includeOriginal: true
   }
 };
 
@@ -94,6 +95,9 @@ module.exports = function MigrateSettings(fromVersion, toVersion, settings) {
   delete migrated.context.maxMessages;
   delete migrated.context.enabled;
   delete migrated.cache.enabled;
+  if (typeof migrated.context.includeOriginal !== 'boolean') {
+    migrated.context.includeOriginal = DefaultSettings.context.includeOriginal;
+  }
 
   for (const key of ['sourceLang', 'targetLang', 'sendLang', 'interfaceLanguage']) {
     migrated[key] = normalizeLanguageCode(migrated[key]);

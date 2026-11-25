@@ -360,5 +360,21 @@
   "uiAiTranslation": "Traducción con IA",
   "uiContextUnsupported": "La interfaz actual no admite el contexto del chat: {0}. Se ha desactivado automáticamente para esta dirección; al volver a una interfaz compatible se restaura el ajuste anterior.",
   "uiApiBaseUrlHint": "Introduce la URL base completa de la API, normalmente terminada en /v1; Gemini usa /v1beta/openai.",
-  "uiCacheWriteThresholdHint": "Se guarda anticipadamente tras el número indicado de adiciones o actualizaciones, independientemente del guardado automático por tiempo."
+  "uiCacheWriteThresholdHint": "Se guarda anticipadamente tras el número indicado de adiciones o actualizaciones, independientemente del guardado automático por tiempo.",
+  "contextIncludeOriginal": "Incluir texto original",
+  "uiContextIncludeOriginalHint": "Incluye sus mensajes originales junto con su traducción (original -> traducido) en el contexto tanto al recibir como al enviar. Si se desactiva, solo se usa el texto traducido.",
+  "uiContextHistoryToggle": "Ver mensajes de contexto del canal",
+  "uiContextAllChannels": "Todos los canales",
+  "uiContextChannelWhisper": "Susurro: {0}",
+  "uiContextChannelPrivate": "Canal privado ({0})",
+  "uiContextChannelOther": "Canal {0}",
+  "uiContextDirectionOwn": "Enviado",
+  "uiContextDirectionReceive": "Recibido",
+  "uiContextHistoryEmpty": "Aún no hay mensajes de contexto registrados.",
+  "uiContextHistoryCount": "{0} mensajes",
+  "uiRefresh": "Actualizar",
+  "uiContextClear": "Vaciar",
+  "uiContextClearTitle": "¿Vaciar mensajes de contexto?",
+  "uiContextClearBody": "¿Seguro que deseas borrar los mensajes de contexto de «{0}»?",
+  "uiContextCleared": "Mensajes de contexto vaciados."
 }

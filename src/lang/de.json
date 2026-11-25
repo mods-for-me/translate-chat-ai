@@ -360,5 +360,21 @@
   "uiAiTranslation": "KI-Übersetzung",
   "uiContextUnsupported": "Die aktuelle Schnittstelle unterstützt keinen Chat-Kontext: {0}. Er wurde für diese Richtung automatisch deaktiviert; beim Zurückwechseln zu einer Schnittstelle mit Kontextunterstützung wird die vorherige Einstellung wiederhergestellt.",
   "uiApiBaseUrlHint": "Vollständige API-Basis-URL eingeben, meist mit /v1 am Ende; für Gemini /v1beta/openai verwenden.",
-  "uiCacheWriteThresholdHint": "Nach der angegebenen Anzahl neuer oder aktualisierter Einträge wird vorzeitig gespeichert, unabhängig vom zeitgesteuerten automatischen Speichern."
+  "uiCacheWriteThresholdHint": "Nach der angegebenen Anzahl neuer oder aktualisierter Einträge wird vorzeitig gespeichert, unabhängig vom zeitgesteuerten automatischen Speichern.",
+  "contextIncludeOriginal": "Originaltext einbeziehen",
+  "uiContextIncludeOriginalHint": "Sendet Ihre ursprünglichen Nachrichten zusammen mit der Übersetzung (Original -> Übersetzung) sowohl beim Empfangen als auch beim Senden im Kontext mit. Ausgeschaltet wird nur die Übersetzung verwendet.",
+  "uiContextHistoryToggle": "Kanal-Kontextnachrichten anzeigen",
+  "uiContextAllChannels": "Alle Kanäle",
+  "uiContextChannelWhisper": "Flüstern: {0}",
+  "uiContextChannelPrivate": "Privatkanal ({0})",
+  "uiContextChannelOther": "Kanal {0}",
+  "uiContextDirectionOwn": "Gesendet",
+  "uiContextDirectionReceive": "Empfangen",
+  "uiContextHistoryEmpty": "Noch keine Kontextnachrichten aufgezeichnet.",
+  "uiContextHistoryCount": "{0} Nachrichten",
+  "uiRefresh": "Aktualisieren",
+  "uiContextClear": "Leeren",
+  "uiContextClearTitle": "Kontextnachrichten leeren?",
+  "uiContextClearBody": "Aufgezeichnete Kontextnachrichten für „{0}“ wirklich löschen?",
+  "uiContextCleared": "Kontextnachrichten geleert."
 }

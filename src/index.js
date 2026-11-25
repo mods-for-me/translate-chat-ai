@@ -176,6 +176,8 @@ module.exports = class Translator {
   getCacheStats() { return this.translationService.getCacheStats(); }
 
   getContextStats() { return this.contextManager.getStats(); }
+  getContextRevision() { return this.contextManager.getRevision(); }
+  getContextHistory(options) { return this.contextManager.queryHistory(options); }
 
   getThinkingConfig() {
     return {
@@ -203,7 +205,11 @@ module.exports = class Translator {
     return this.contextManager.getConfig();
   }
 
-  clearContext() { return this.contextManager.clearAll(); }
+  clearContext(channelKey) {
+    return channelKey && channelKey !== '__all__'
+      ? this.contextManager.clearChannel(channelKey)
+      : this.contextManager.clearAll();
+  }
 
   setCacheEnabled(enabled) {
     this.mod.settings.useCache = enabled;

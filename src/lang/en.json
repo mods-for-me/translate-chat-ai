@@ -360,5 +360,21 @@
   "uiAiTranslation": "AI translation",
   "uiContextUnsupported": "The current interface does not support chat context: {0}. Context was turned off automatically for this direction; switching back to a supported interface restores its previous setting.",
   "uiApiBaseUrlHint": "Enter the full API base URL, usually ending in /v1; Gemini uses /v1beta/openai.",
-  "uiCacheWriteThresholdHint": "Save early after the specified number of additions or updates; this is independent of timed auto-save."
+  "uiCacheWriteThresholdHint": "Save early after the specified number of additions or updates; this is independent of timed auto-save.",
+  "contextIncludeOriginal": "Include original text",
+  "uiContextIncludeOriginalHint": "Include your original messages alongside their translations (original -> translated) in context for both receiving and sending. Turning this off sends only the translated text.",
+  "uiContextHistoryToggle": "Channel context messages",
+  "uiContextAllChannels": "All channels",
+  "uiContextChannelWhisper": "Whisper: {0}",
+  "uiContextChannelPrivate": "Private ({0})",
+  "uiContextChannelOther": "Channel {0}",
+  "uiContextDirectionOwn": "Sent",
+  "uiContextDirectionReceive": "Received",
+  "uiContextHistoryEmpty": "No context messages recorded yet.",
+  "uiContextHistoryCount": "{0} messages",
+  "uiRefresh": "Refresh",
+  "uiContextClear": "Clear",
+  "uiContextClearTitle": "Clear context messages?",
+  "uiContextClearBody": "Clear recorded context messages for “{0}”?",
+  "uiContextCleared": "Context messages cleared."
 }

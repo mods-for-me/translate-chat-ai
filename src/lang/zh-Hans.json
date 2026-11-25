@@ -360,5 +360,21 @@
   "uiAiTranslation": "AI翻译",
   "uiContextUnsupported": "当前接口不支持聊天上下文：{0}。此方向已自动关闭；切换回支持的接口后恢复原设置。",
   "uiApiBaseUrlHint": "填写完整 API 基础地址，通常以 /v1 结尾；Gemini 使用 /v1beta/openai。",
-  "uiCacheWriteThresholdHint": "每累计新增或更新指定次数便提前保存，与按时间自动保存独立。"
+  "uiCacheWriteThresholdHint": "每累计新增或更新指定次数便提前保存，与按时间自动保存独立。",
+  "contextIncludeOriginal": "开启原文参考",
+  "uiContextIncludeOriginalHint": "开启后，接收和发送翻译的上下文中都会附带您已发送消息的“原文 -> 译文”；关闭后仅附带译文。",
+  "uiContextHistoryToggle": "查看上下文频道消息",
+  "uiContextAllChannels": "全部频道",
+  "uiContextChannelWhisper": "私聊: {0}",
+  "uiContextChannelPrivate": "私人频道 ({0})",
+  "uiContextChannelOther": "频道 {0}",
+  "uiContextDirectionOwn": "发送",
+  "uiContextDirectionReceive": "接收",
+  "uiContextHistoryEmpty": "当前还没有记录上下文消息。",
+  "uiContextHistoryCount": "{0} 条消息",
+  "uiRefresh": "刷新",
+  "uiContextClear": "清空",
+  "uiContextClearTitle": "清空上下文消息？",
+  "uiContextClearBody": "确定要清空“{0}”中记录的上下文消息吗？",
+  "uiContextCleared": "上下文消息已清空。"
 }

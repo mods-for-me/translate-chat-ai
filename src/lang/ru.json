@@ -360,5 +360,21 @@
   "uiAiTranslation": "Перевод ИИ",
   "uiContextUnsupported": "Текущий интерфейс не поддерживает контекст чата: {0}. Контекст автоматически отключён для этого направления; при возврате к поддерживаемому интерфейсу восстановится прежняя настройка.",
   "uiApiBaseUrlHint": "Укажите полный базовый URL API, обычно заканчивающийся на /v1; Gemini использует /v1beta/openai.",
-  "uiCacheWriteThresholdHint": "После указанного числа добавлений или обновлений выполняется досрочное сохранение, независимо от автоматического сохранения по времени."
+  "uiCacheWriteThresholdHint": "После указанного числа добавлений или обновлений выполняется досрочное сохранение, независимо от автоматического сохранения по времени.",
+  "contextIncludeOriginal": "Учитывать исходный текст",
+  "uiContextIncludeOriginalHint": "Передаёт ваш исходный текст вместе с переводом (оригинал -> перевод) в контексте как при приёме, так и при отправке. Если отключено, передаётся только перевод.",
+  "uiContextHistoryToggle": "Просмотр сообщений контекста канала",
+  "uiContextAllChannels": "Все каналы",
+  "uiContextChannelWhisper": "Шёпот: {0}",
+  "uiContextChannelPrivate": "Личный канал ({0})",
+  "uiContextChannelOther": "Канал {0}",
+  "uiContextDirectionOwn": "Отправлено",
+  "uiContextDirectionReceive": "Получено",
+  "uiContextHistoryEmpty": "Сообщений контекста пока нет.",
+  "uiContextHistoryCount": "{0} сообщ.",
+  "uiRefresh": "Обновить",
+  "uiContextClear": "Очистить",
+  "uiContextClearTitle": "Очистить сообщения контекста?",
+  "uiContextClearBody": "Очистить сохранённые сообщения контекста для «{0}»?",
+  "uiContextCleared": "Сообщения контекста очищены."
 }

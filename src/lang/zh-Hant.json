@@ -360,5 +360,21 @@
   "uiAiTranslation": "AI翻譯",
   "uiContextUnsupported": "目前介面不支援聊天上下文：{0}。此方向已自動關閉；切換回支援的介面後恢復原設定。",
   "uiApiBaseUrlHint": "填寫完整 API 基礎網址，通常以 /v1 結尾；Gemini 使用 /v1beta/openai。",
-  "uiCacheWriteThresholdHint": "每累計新增或更新指定次數便提早儲存，與按時間自動儲存獨立。"
+  "uiCacheWriteThresholdHint": "每累計新增或更新指定次數便提早儲存，與按時間自動儲存獨立。",
+  "contextIncludeOriginal": "開啟原文參考",
+  "uiContextIncludeOriginalHint": "開啟後，接收與發送翻譯的上下文中都會附帶您已傳送訊息的「原文 -> 譯文」；關閉後僅附帶譯文。",
+  "uiContextHistoryToggle": "檢視上下文頻道訊息",
+  "uiContextAllChannels": "全部頻道",
+  "uiContextChannelWhisper": "密語: {0}",
+  "uiContextChannelPrivate": "私人頻道 ({0})",
+  "uiContextChannelOther": "頻道 {0}",
+  "uiContextDirectionOwn": "發送",
+  "uiContextDirectionReceive": "接收",
+  "uiContextHistoryEmpty": "目前還沒有記錄上下文訊息。",
+  "uiContextHistoryCount": "{0} 則訊息",
+  "uiRefresh": "重新整理",
+  "uiContextClear": "清空",
+  "uiContextClearTitle": "清空上下文訊息？",
+  "uiContextClearBody": "確定要清空「{0}」中記錄的上下文訊息嗎？",
+  "uiContextCleared": "上下文訊息已清空。"
 }

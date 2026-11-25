@@ -10,7 +10,7 @@ const { getThinkingCapability, DEFAULT_THINKING_MODE } = require('./core/reasoni
 const DONATION_ADDRESS = '0x2548cf7cE5d6336D7160C336Ed3F5b2247aE25e6';
 const DIRECTIONS = ['receive', 'send', 'fallback'];
 const TRADITIONAL_PROVIDERS = new Set(['google', 'microsoft', 'alibaba', 'yandex', 'lara', 'doubao-web']);
-const READ_ACTIONS = new Set(['models:fetch', 'cache:search', 'endpoint:test']);
+const READ_ACTIONS = new Set(['models:fetch', 'cache:search', 'endpoint:test', 'context:history']);
 const booleanSetting = (defaultValue = true) => ({ type: 'boolean', default: defaultValue });
 const languageSetting = (defaultValue, allowAuto = true) => ({
   type: 'language', default: defaultValue,
@@ -37,6 +37,7 @@ for (const direction of DIRECTIONS) {
     SETTINGS_SCHEMA[`context${title}MaxMessages`] = { path: `context.${direction}MaxMessages`, type: 'context', default: 0, validate: value => value === -1 || (Number.isInteger(value) && value >= 0 && value <= 100), error: () => 'contextSizeRange' };
   }
 }
+SETTINGS_SCHEMA.contextIncludeOriginal = { path: 'context.includeOriginal', type: 'boolean', default: true };
 
 const stringList = value => Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
 function maskApiKey(key) {
@@ -94,12 +95,15 @@ class SettingsService extends EventEmitter {
         if (typeof runtime[key] === 'string' || typeof runtime[key] === 'boolean') directions[direction][key] = runtime[key];
       }
     }
+    const contextRevision = typeof this.translator.getContextRevision === 'function'
+      ? this.translator.getContextRevision()
+      : (typeof this.translator.contextManager?.getRevision === 'function' ? this.translator.contextManager.getRevision() : 0);
     return {
       settings, language: this.translator.getInterfaceLanguage(),
       strings: { ...(this.i18n.getMessages ? this.i18n.getMessages() : baseMessages) },
       languages: AVAILABLE_LANGUAGES.slice(), interfaceLanguages: SUPPORTED_INTERFACE_LANGUAGES.slice(),
       directions, endpoints, cache: { ...this.translator.getCacheStats() },
-      context: { ...this.translator.getContextStats(), savedMaxMessages: this.endpointManager.getContextSavedMaxMessages() },
+      context: { ...this.translator.getContextStats(), revision: contextRevision, savedMaxMessages: this.endpointManager.getContextSavedMaxMessages() },
       apiLog: this.translator.translationService?.apiLogEnabled === true, donationAddress: DONATION_ADDRESS
     };
   }
@@ -110,7 +114,7 @@ class SettingsService extends EventEmitter {
         if (this.disposed) this._invalid('uiRequestFailed');
         if (!payload || typeof payload !== 'object' || Array.isArray(payload)) this._invalid('valueError', payload);
         const result = await this._execute(action, payload);
-        if (result.success && action !== 'cache:search' && action !== 'endpoint:test') this._notifyChange();
+        if (result.success && action !== 'cache:search' && action !== 'endpoint:test' && action !== 'context:history') this._notifyChange();
         return result;
       } catch (error) {
         const message = error.settingsError ? error.message : action === 'models:fetch'
@@ -203,6 +207,32 @@ class SettingsService extends EventEmitter {
           throw error;
         }
         return { success: true, message: this._text('uiApplied'), data: { count } };
+      }
+      case 'context:history': {
+        const channel = payload.channel === undefined ? '__all__' : (typeof payload.channel === 'string' ? payload.channel : null);
+        if (channel === null) this._invalid('valueError', payload.channel);
+        const page = payload.page === undefined ? 1 : Number(payload.page);
+        if (!Number.isSafeInteger(page) || page < 1) this._invalid('positiveInteger');
+        const pageSize = payload.pageSize === undefined ? 20 : Number(payload.pageSize);
+        if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) this._invalid('valueError', payload.pageSize);
+        const data = typeof this.translator.getContextHistory === 'function'
+          ? this.translator.getContextHistory({ channel, page, pageSize })
+          : (typeof this.translator.contextManager?.queryHistory === 'function'
+            ? this.translator.contextManager.queryHistory({ channel, page, pageSize })
+            : { channels: [], channel: '__all__', page: 1, pageSize, total: 0, totalPages: 1, revision: 0, items: [] });
+        return { success: true, data };
+      }
+      case 'context:clear': {
+        const channel = payload.channel === undefined ? '__all__' : (typeof payload.channel === 'string' ? payload.channel : null);
+        if (channel === null) this._invalid('valueError', payload.channel);
+        if (typeof this.translator.clearContext === 'function') {
+          this.translator.clearContext(channel);
+        } else if (channel && channel !== '__all__' && typeof this.translator.contextManager?.clearChannel === 'function') {
+          this.translator.contextManager.clearChannel(channel);
+        } else if (typeof this.translator.contextManager?.clearAll === 'function') {
+          this.translator.contextManager.clearAll();
+        }
+        return { success: true, message: this._text('uiContextCleared'), data: { channel: channel || '__all__' } };
       }
       case 'apilog:toggle': {
         const apiLog = this.translator.toggleApiLog();

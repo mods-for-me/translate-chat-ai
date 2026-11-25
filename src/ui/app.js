@@ -103,6 +103,15 @@ class SettingsUI {
     this.lastDirty = null;
     this.cacheResults = null;
     this.cacheDeleteCustom = new Set();
+    this.contextHistoryExpanded = false;
+    this.contextHistoryChannel = '__all__';
+    this.contextHistoryPage = 1;
+    this.contextHistoryData = null;
+    this.contextHistoryError = '';
+    this.contextHistorySignature = '';
+    this.contextHistoryRevision = null;
+    this.contextHistoryRequestSeq = 0;
+    this.justExpandedContextHistory = false;
     this.feedbackTimer = null;
 
     this.onResponse = (_event, response) => {
@@ -473,6 +482,12 @@ class SettingsUI {
     this.renderCacheDeleteControls();
     const context = this.state.context || {};
     this.id('context-stats').textContent = this.t('contextStats', context.totalChannels ?? 0, context.totalMessages ?? 0);
+    this.renderContextHistory();
+    if (this.contextHistoryExpanded && context.revision !== undefined &&
+      this.contextHistoryRevision !== null && context.revision !== this.contextHistoryRevision &&
+      !this.busy.has('context:history') && !this.busy.has('context:clear')) {
+      this.loadContextHistory({ silent: true });
+    }
     this.id('api-log').checked = this.state.apiLog === true;
     this.id('api-log').disabled = this.busy.has('apilog');
     if (this.id('api-log').parentNode) this.id('api-log').parentNode.title = this.t('uiApiLogNote');
@@ -636,6 +651,13 @@ class SettingsUI {
       wrapper.append(label, this.wrapSelect(control, `setting:${key}`));
       control.addEventListener('change', () => this.perform(`setting:${key}`, 'settings:set',
         { key, value: control.value }, error));
+    } else if (type === 'boolean' && noteKey) {
+      wrapper.className = 'switch-field';
+      const main = this.node('div', 'switch-row');
+      main.append(label, control);
+      wrapper.append(main);
+      control.addEventListener('change', () => this.perform(`setting:${key}`, 'settings:set',
+        { key, value: control.checked }, error));
     } else {
       wrapper.append(label, control);
       control.addEventListener('change', () => this.perform(`setting:${key}`, 'settings:set',
@@ -828,12 +850,268 @@ class SettingsUI {
       this.fields.get(key).control.setAttribute('aria-describedby', `${support.id} error-${key}`);
       field.append(support);
     }
+    this.field(contextGrid, 'contextIncludeOriginal', 'contextIncludeOriginal', 'boolean', {}, 'uiContextIncludeOriginalHint');
     const footer = this.node('div', 'context-footer');
     const contextStats = this.node('span', 'note');
     contextStats.id = 'context-stats';
     footer.append(this.text('span', 'contextAiOnlyNote', 'note'), contextStats);
-    context.append(contextGrid, this.text('p', 'uiContextHint', 'note'), footer);
+
+    const historySection = this.node('div', 'context-history-section');
+    historySection.id = 'context-history-section';
+    const historyToggle = this.node('button', 'context-history-toggle');
+    historyToggle.id = 'context-history-toggle';
+    historyToggle.type = 'button';
+    historyToggle.setAttribute('aria-expanded', 'false');
+    historyToggle.setAttribute('aria-controls', 'context-history-panel');
+    historyToggle.dataset.focus = 'context-history:toggle';
+    historyToggle.append(this.svg('m6 4 4 4-4 4', 'endpoint-chevron'));
+    const toggleTextWrap = this.node('div', 'context-history-toggle-text');
+    toggleTextWrap.append(this.text('span', 'uiContextHistoryToggle', 'context-history-title'));
+    const countBadge = this.node('span', 'badge');
+    countBadge.id = 'context-history-count';
+    toggleTextWrap.append(countBadge);
+    historyToggle.append(toggleTextWrap);
+    historyToggle.addEventListener('click', () => this.toggleContextHistory());
+
+    const historyPanel = this.node('div', 'context-history-panel');
+    historyPanel.id = 'context-history-panel';
+    historyPanel.hidden = true;
+    historySection.append(historyToggle, historyPanel);
+
+    context.append(contextGrid, this.text('p', 'uiContextHint', 'note'), footer, historySection);
     return context;
+  }
+  formatContextChannel(channelKey) {
+    if (!channelKey || channelKey === '__all__') return this.t('uiContextAllChannels');
+    if (channelKey.startsWith('whisper_')) return this.t('uiContextChannelWhisper', channelKey.slice('whisper_'.length));
+    if (channelKey.startsWith('private_')) return this.t('uiContextChannelPrivate', channelKey.slice('private_'.length));
+    if (channelKey.startsWith('chat_')) {
+      const id = Number(channelKey.slice('chat_'.length));
+      const keys = { 0: 'channelSay', 1: 'channelParty', 2: 'channelGuild', 4: 'channelTrade', 27: 'channelGlobal', 32: 'channelTeam' };
+      return keys[id] ? this.t(keys[id]) : this.t('uiContextChannelOther', channelKey.slice('chat_'.length));
+    }
+    return channelKey;
+  }
+  formatContextTime(timestamp) {
+    if (!Number.isFinite(timestamp)) return '';
+    const date = new Date(timestamp);
+    const pad = value => String(value).padStart(2, '0');
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+  toggleContextHistory() {
+    this.contextHistoryExpanded = !this.contextHistoryExpanded;
+    if (this.contextHistoryExpanded) {
+      this.justExpandedContextHistory = true;
+      this.contextHistoryError = '';
+      this.contextHistorySignature = '';
+      this.renderContextHistory();
+      void this.loadContextHistory({ silent: true });
+    } else {
+      const panel = this.id('context-history-panel');
+      if (this.openSelect && panel?.contains(this.openSelect)) this.closeSelectMenu(false);
+      this.contextHistorySignature = '';
+      this.renderContextHistory();
+    }
+  }
+  async loadContextHistory({ channel = this.contextHistoryChannel, page = this.contextHistoryPage, silent = false } = {}) {
+    const reqId = ++this.contextHistoryRequestSeq;
+    const requestedChannel = channel || '__all__';
+    const requestedPage = Math.max(1, Number(page) || 1);
+    const focusKey = this.id('context-history-panel')?.contains(this.document.activeElement)
+      ? this.document.activeElement?.dataset?.focus : null;
+    this.busy.add('context:history');
+    if (!silent) this.contextHistoryError = '';
+    this.renderContextHistory();
+    try {
+      const response = await this.request('context:history', {
+        channel: requestedChannel,
+        page: requestedPage,
+        pageSize: 20
+      });
+      if (reqId !== this.contextHistoryRequestSeq) return null;
+      this.contextHistoryData = response.data || null;
+      if (this.contextHistoryData) {
+        this.contextHistoryChannel = this.contextHistoryData.channel || '__all__';
+        this.contextHistoryPage = this.contextHistoryData.page || 1;
+        this.contextHistoryRevision = this.contextHistoryData.revision ?? null;
+      }
+      this.contextHistoryError = '';
+      return response;
+    } catch (failure) {
+      if (reqId !== this.contextHistoryRequestSeq) return null;
+      this.contextHistoryError = failure.message;
+      return null;
+    } finally {
+      if (reqId === this.contextHistoryRequestSeq) {
+        this.busy.delete('context:history');
+        this.renderContextHistory();
+        this.restoreContextHistoryFocus(focusKey);
+      }
+    }
+  }
+  restoreContextHistoryFocus(focusKey) {
+    if (!focusKey || !this.contextHistoryExpanded || this.confirmation ||
+      this.document.activeElement !== this.document.body) return;
+    const panel = this.id('context-history-panel');
+    if (!panel || panel.hidden) return;
+    const control = [...panel.querySelectorAll('[data-focus]')]
+      .find(element => element.dataset.focus === focusKey && !element.disabled)
+      || this.id('context-history-refresh');
+    if (control && !control.disabled) control.focus();
+  }
+  async clearContextHistory() {
+    if (this.busy.has('context:clear')) return;
+    const focusKey = this.id('context-history-panel')?.contains(this.document.activeElement)
+      ? this.document.activeElement?.dataset?.focus : null;
+    const channel = this.contextHistoryChannel || '__all__';
+    const label = this.formatContextChannel(channel);
+    if (!await this.confirm('uiContextClearTitle', this.t('uiContextClearBody', label), 'uiContextClear')) return;
+    const errorNode = this.id('context-history-error');
+    const response = await this.perform('context:clear', 'context:clear', { channel }, errorNode, true);
+    if (response) {
+      await this.loadContextHistory({ channel: channel === '__all__' ? '__all__' : this.contextHistoryChannel, page: 1 });
+      this.restoreContextHistoryFocus(focusKey);
+    } else if (errorNode?.textContent) {
+      this.contextHistoryError = errorNode.textContent;
+      this.renderContextHistory();
+    }
+  }
+  renderContextHistory() {
+    const section = this.id('context-history-section');
+    const toggle = this.id('context-history-toggle');
+    const panel = this.id('context-history-panel');
+    const countBadge = this.id('context-history-count');
+    if (!section || !toggle || !panel || !countBadge) return;
+
+    const totalMessages = this.state.context?.totalMessages ?? 0;
+    countBadge.textContent = this.t('uiContextHistoryCount', totalMessages);
+    section.classList.toggle('expanded', this.contextHistoryExpanded);
+    toggle.setAttribute('aria-expanded', this.contextHistoryExpanded ? 'true' : 'false');
+    panel.hidden = !this.contextHistoryExpanded;
+    if (!this.contextHistoryExpanded) return;
+
+    const data = this.contextHistoryData;
+    const busyHistory = this.busy.has('context:history');
+    const busyClear = this.busy.has('context:clear');
+    const busy = busyHistory || busyClear;
+    const signature = JSON.stringify({
+      language: this.state.language,
+      expanded: this.contextHistoryExpanded,
+      channel: this.contextHistoryChannel,
+      page: this.contextHistoryPage,
+      includeOriginal: this.state.settings.contextIncludeOriginal !== false,
+      busyHistory,
+      busyClear,
+      error: this.contextHistoryError,
+      data
+    });
+    if (signature === this.contextHistorySignature) return;
+    this.contextHistorySignature = signature;
+
+    const focus = this.document.activeElement;
+    const focusKey = panel.contains(focus) ? focus.dataset?.focus : null;
+    if (this.openSelect && panel.contains(this.openSelect)) this.closeSelectMenu(false);
+    panel.replaceChildren();
+    panel.classList.toggle('entering', Boolean(this.justExpandedContextHistory));
+    this.justExpandedContextHistory = false;
+
+    if (!data && busyHistory) {
+      panel.append(this.text('p', 'uiLoading', 'note'));
+      return;
+    }
+
+    const channels = Array.isArray(data?.channels) ? data.channels : [];
+    const totalAll = channels.reduce((sum, item) => sum + (item.count || 0), 0);
+    const items = Array.isArray(data?.items) ? data.items : [];
+    const currentChannel = data?.channel || '__all__';
+    const currentPage = data?.page || 1;
+    const totalPages = data?.totalPages || 1;
+
+    const toolbar = this.node('div', 'context-history-toolbar');
+    const channelField = this.node('div', 'context-history-select');
+    const channelSelect = this.node('select');
+    channelSelect.id = 'context-history-channel';
+    this.option(channelSelect, '__all__', `${this.t('uiContextAllChannels')} (${totalAll})`);
+    for (const ch of channels) {
+      this.option(channelSelect, ch.key, `${this.formatContextChannel(ch.key)} (${ch.count})`);
+    }
+    channelSelect.value = currentChannel;
+    channelSelect.disabled = busy;
+    channelSelect.addEventListener('change', () => {
+      void this.loadContextHistory({ channel: channelSelect.value, page: 1 });
+    });
+    channelField.append(this.wrapSelect(channelSelect, 'context-history:channel'));
+
+    const actions = this.node('div', 'context-history-actions');
+    const refreshBtn = this.button('uiRefresh', () => { void this.loadContextHistory(); }, 'button-sm');
+    refreshBtn.id = 'context-history-refresh';
+    refreshBtn.dataset.focus = 'context-history:refresh';
+    refreshBtn.disabled = busy;
+    const clearBtn = this.button('uiContextClear', () => { void this.clearContextHistory(); }, 'button-sm button-danger');
+    clearBtn.id = 'context-history-clear';
+    clearBtn.dataset.focus = 'context-history:clear';
+    clearBtn.disabled = busy || (data?.total || 0) === 0;
+    actions.append(refreshBtn, clearBtn);
+    toolbar.append(channelField, actions);
+    panel.append(toolbar);
+
+    const errorNode = this.node('p', 'error', this.contextHistoryError || '');
+    errorNode.id = 'context-history-error';
+    panel.append(errorNode);
+
+    const list = this.node('div', 'context-history-list');
+    list.id = 'context-history-list';
+    if (!items.length) {
+      list.append(this.text('p', 'uiContextHistoryEmpty', 'note context-history-empty'));
+    } else {
+      for (const item of items) {
+        const row = this.node('article', 'context-history-item');
+        const header = this.node('div', 'context-history-item-header');
+        const meta = this.node('div', 'context-history-meta');
+        meta.append(
+          this.node('span', 'badge', this.formatContextChannel(item.channelKey)),
+          this.node('span', 'context-history-sender', item.name || 'Unknown'),
+          this.node('span', `badge ${item.isOwn ? 'context-dir-own' : ''}`.trim(),
+            this.t(item.isOwn ? 'uiContextDirectionOwn' : 'uiContextDirectionReceive'))
+        );
+        header.append(meta, this.node('span', 'context-history-time', this.formatContextTime(item.timestamp)));
+        row.append(header);
+
+        if (item.originalMessage) {
+          const pair = this.node('div', 'context-history-pair');
+          for (const [labelKey, content] of [['uiOriginal', item.originalMessage], ['uiTranslated', item.message]]) {
+            const col = this.node('div');
+            col.append(this.text('p', labelKey, 'result-label'), this.node('p', 'context-history-text', content || ''));
+            pair.append(col);
+          }
+          row.append(pair);
+        } else {
+          row.append(this.node('p', 'context-history-single context-history-text', item.message || ''));
+        }
+        list.append(row);
+      }
+    }
+    panel.append(list);
+
+    if (totalPages > 1) {
+      const pager = this.node('div', 'model-pagination');
+      pager.id = 'context-history-pager';
+      const prevBtn = this.button('prevPage', () => { void this.loadContextHistory({ page: currentPage - 1 }); }, 'button-sm');
+      prevBtn.id = 'context-history-prev';
+      prevBtn.dataset.focus = 'context-history:prev';
+      prevBtn.disabled = busy || currentPage <= 1;
+      const nextBtn = this.button('nextPage', () => { void this.loadContextHistory({ page: currentPage + 1 }); }, 'button-sm');
+      nextBtn.id = 'context-history-next';
+      nextBtn.dataset.focus = 'context-history:next';
+      nextBtn.disabled = busy || currentPage >= totalPages;
+      pager.append(prevBtn, this.node('span', 'note', this.t('pageInfo', currentPage, totalPages)), nextBtn);
+      panel.append(pager);
+    }
+
+    if (focusKey && !this.confirmation) {
+      const target = [...panel.querySelectorAll('[data-focus]')].find(element => element.dataset.focus === focusKey);
+      if (target && !target.disabled) target.focus();
+    }
   }
   renderDirections() {
     const signature = JSON.stringify({
