@@ -112,6 +112,7 @@ function getHttpErrorType(statusCode, msg, translate) {
     408: 'requestTimeoutError',
     413: 'contentTooLargeError',
     429: 'rateLimitError',
+    456: 'quotaExceededError',
     500: 'serverError',
     502: 'gatewayError',
     503: 'serviceUnavailableError',

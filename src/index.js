@@ -140,7 +140,7 @@ module.exports = class Translator {
 
   // Endpoint Management
   getEndpointManager() { return this.endpointManager; }
-  addEndpoint(name, url, key) { return this.endpointManager.addEndpoint(name, url, key); }
+  addEndpoint(name, url, key, type = 'ai') { return this.endpointManager.addEndpoint(name, url, key, type); }
   updateEndpoint(name, updates) { return this.endpointManager.updateEndpoint(name, updates); }
   removeEndpoint(name) { return this.endpointManager.removeEndpoint(name); }
   setEndpointModels(name, models) { return this.endpointManager.setModels(name, models); }

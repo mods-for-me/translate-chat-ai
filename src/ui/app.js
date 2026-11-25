@@ -19,7 +19,9 @@ const PROVIDER_PRESETS = [
   { id: 'deepseek', label: 'DeepSeek', name: 'deepseek', url: 'https://api.deepseek.com/v1' },
   { id: 'openrouter', label: 'OpenRouter', name: 'openrouter', url: 'https://openrouter.ai/api/v1' },
   { id: 'siliconflow', label: 'SiliconFlow', name: 'siliconflow', url: 'https://api.siliconflow.cn/v1' },
-  { id: 'gemini', label: 'Gemini (OpenAI)', name: 'gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai' }
+  { id: 'gemini', label: 'Gemini (OpenAI)', name: 'gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  { id: 'deepl-free', label: 'DeepL API Free', name: 'deepl-free', url: 'https://api-free.deepl.com', type: 'deepl' },
+  { id: 'deepl-pro', label: 'DeepL API Pro', name: 'deepl-pro', url: 'https://api.deepl.com', type: 'deepl' }
 ];
 const CONTEXT_MESSAGE_PRESETS = [
   { value: '0', labelKey: 'uiOff' },
@@ -1211,6 +1213,8 @@ class SettingsUI {
         row.append(label, this.wrapSelect(select, `thinking:${direction}`));
         section.append(row, this.text('p', 'uiThinkingDefaultNote', 'note'));
         if (thinkingControl.note) section.append(this.text('p', thinkingControl.note, 'note'));
+      } else if (thinkingControl?.note) {
+        section.append(this.text('p', thinkingControl.note, 'note'));
       }
 
       const footer = this.node('div', 'direction-footer');
@@ -1258,7 +1262,7 @@ class SettingsUI {
     }
     this.addingEndpoint = true;
     this.justOpenedAddPanel = true;
-    this.addDraft = { provider: 'custom', name: '', url: '', key: '' };
+    this.addDraft = { provider: 'custom', name: '', url: '', key: '', type: 'ai' };
     this.addError = '';
     this.syncDirty();
     this.renderInterfaces();
@@ -1306,6 +1310,7 @@ class SettingsUI {
       const chosen = PROVIDER_PRESETS.find(item => item.id === presetSelect.value) || PROVIDER_PRESETS[0];
       const previous = PROVIDER_PRESETS.find(item => item.id === this.addDraft.provider) || PROVIDER_PRESETS[0];
       this.addDraft.provider = chosen.id;
+      this.addDraft.type = chosen.type || 'ai';
       if (chosen.id === 'custom') {
         if (previous.id !== 'custom') {
           if (this.addDraft.url === previous.url) this.addDraft.url = '';
@@ -1343,7 +1348,7 @@ class SettingsUI {
       });
       field.append(label, input);
       if (key === 'url') {
-        const hint = this.text('p', 'uiApiBaseUrlHint', 'note');
+        const hint = this.text('p', this.addDraft.type === 'deepl' ? 'uiDeepLApiBaseUrlHint' : 'uiApiBaseUrlHint', 'note');
         hint.id = 'hint-endpoint-url';
         input.setAttribute('aria-describedby', `${hint.id} add-endpoint-error`);
         field.append(hint);
@@ -1368,7 +1373,9 @@ class SettingsUI {
       event.preventDefault();
       if (this.busy.has('add-endpoint')) return;
       const draft = this.addDraft;
-      const response = await this.perform('add-endpoint', 'endpoint:add', { name: draft.name, url: draft.url, key: draft.key }, err);
+      const payload = { name: draft.name, url: draft.url, key: draft.key };
+      if (draft.type === 'deepl') payload.type = 'deepl';
+      const response = await this.perform('add-endpoint', 'endpoint:add', payload, err);
       if (response) {
         const createdName = response.data?.name || draft.name.trim().toLowerCase();
         this.addingEndpoint = false;
@@ -1486,7 +1493,8 @@ class SettingsUI {
     const nameLine = this.node('div', 'interface-name-line');
     nameLine.append(this.node('span', 'interface-name', endpoint.displayName || endpoint.name));
     nameLine.append(this.statusBadge(endpoint.hasKey ? 'success' : 'warning', this.t(endpoint.hasKey ? 'uiKeyConfigured' : 'uiKeyMissing')));
-    nameLine.append(this.node('span', 'badge', `${(endpoint.models || []).length} ${this.t('models')}`));
+    if (endpoint.supportsModels) nameLine.append(this.node('span', 'badge', `${(endpoint.models || []).length} ${this.t('models')}`));
+    if (endpoint.translationType === 'traditional') nameLine.append(this.text('span', 'uiTraditionalTranslation', 'badge'));
     const epTestKey = testKeyForEndpoint(endpoint.name);
     const badge = this.testBadge(this.testResults.get(epTestKey));
     if (badge) nameLine.append(badge);
@@ -1571,6 +1579,11 @@ class SettingsUI {
       }
     });
     details.append(keyForm);
+    if (endpoint.type === 'deepl') details.append(this.text('p', 'uiDeepLApiBaseUrlHint', 'note'));
+    if (!endpoint.supportsModels) {
+      details.append(errorNode);
+      return details;
+    }
 
     const toolbar = this.node('div', 'endpoint-toolbar');
     const searchField = this.node('div', 'field');

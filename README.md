@@ -1,6 +1,6 @@
 # TERA Translate Chat AI
 
-TERA chat translation plugin. Supports Google Translate (default), Bilibili, Microsoft, Lara, Alibaba, Yandex, Doubao and custom AI, with separate receive, send and fallback selections.
+TERA chat translation plugin. Supports Google Translate (default), Bilibili, Microsoft, Lara, Alibaba, Yandex, Doubao, DeepL API and custom AI, with separate receive, send and fallback selections.
 
 [English](README.md) | [简体中文](README-zh.md)
 
@@ -37,8 +37,12 @@ Start Toolbox in **GUI mode** to open the local settings window and manage confi
     *   Works with ChatGPT, Gemini, DeepSeek,etc.
     *   Add your API URL and key in the window's interface manager.
 
+*   **DeepL API**:
+    *   Add an official DeepL API Free or Pro interface with its API key.
+    *   DeepL supports chat context and does not require a model selection or thinking controls.
+
 *   **Context Reference Translation**:
-    *   **Feature Description**: Context can be enabled when the primary interface is custom AI or Bilibili Index-Translate. The plugin sends recent chat history, the current speaker and channel information to the AI so it can translate with the conversation in mind.
+    *   **Feature Description**: Context can be enabled when the primary interface is custom AI, Bilibili Index-Translate or DeepL. AI interfaces receive recent chat history, the current speaker and channel information in their translation prompt; DeepL receives recent channel messages through its `context` parameter.
     
     *   **Usage Example**:
         
@@ -64,9 +68,9 @@ Start Toolbox in **GUI mode** to open the local settings window and manage confi
         ```
         
     *   **Important Notes**:
-        - More context messages increase input token consumption
+        - More context messages increase input token consumption for AI interfaces.
         - Receive and send follow their own primary interfaces. Selecting an interface without context support turns context off for that direction and remembers its count; switching back restores it. A direction originally set to `0` stays off.
-        - Fallback selection does not change context switches or counts. Traditional interfaces, including Lara and Doubao, receive only the current text and do not support chat context.
+        - Fallback selection does not change context switches or counts. Built-in traditional interfaces, including Lara and Doubao, receive only the current text; DeepL supports chat context.
 
 *   **Local Cache**:
     *   Caches translated content locally; identical content does not require repeated API requests.
@@ -121,7 +125,7 @@ The primary interface has 90 seconds to complete a translation, and the fallback
 
 ---
 
-## AI Interface Configuration
+## Interface Configuration
 
 ### 1. Add an Interface
 
@@ -133,13 +137,13 @@ Open the settings window and its interface manager. Add a custom interface by en
 | API URL | `https://api.openai.com/v1` |
 | API Key | `sk-your-api-key...` |
 
-*Note: API URL typically ends with `/v1`, do not include `/chat/completions` (it will be auto-stripped even if included).*
+*Note: OpenAI-compatible API URLs typically end with `/v1`; do not include `/chat/completions` (it will be auto-stripped even if included). For DeepL, choose the API Free or API Pro preset and use the official root URL shown below.*
 
 ### 2. Manage Models and Select an Interface
 
 In the interface manager, use **Fetch Models** to retrieve the provider's model list. Add the models you want to use to the local list. You can also enter a model name manually, such as `gpt-4o-mini`, and add it to that list when fetching is unavailable. Use **Search models** to filter large lists; saved and remote models each show up to 50 entries per page.
 
-On the main page, select the interface and model separately for receive, send and fallback. Built-in interfaces are ready to select; only Bilibili requires a model selection. Each valid selection saves immediately.
+On the main page, select the interface and model separately for receive, send and fallback. Built-in interfaces are ready to select; only Bilibili requires a model selection. A saved DeepL interface can be selected immediately without managing models. Each valid selection saves immediately.
 
 ### 3. Cache Management
 
@@ -148,6 +152,17 @@ The main page shows cache usage and controls its capacity, auto-save interval, w
 ---
 
 ## API Providers
+
+### DeepL API Free / Pro
+
+Choose **DeepL API Free** or **DeepL API Pro** in the add-interface form, enter your DeepL API key and save. Each preset fills its own name and official root URL:
+
+| Preset | Name | API URL |
+| :--- | :--- | :--- |
+| DeepL API Free | `deepl-free` | `https://api-free.deepl.com` |
+| DeepL API Pro | `deepl-pro` | `https://api.deepl.com` |
+
+DeepL interfaces appear under traditional translation and stay editable and removable in custom interface management. They support receive, send and fallback selections, local cache, API tests and chat context. They use DeepL's `/v2/translate` API and do not need a model list or thinking settings. Supported translation languages follow the DeepL API; unsupported targets use the configured fallback.
 
 ### DeepSeek V4 (Recommended)
 

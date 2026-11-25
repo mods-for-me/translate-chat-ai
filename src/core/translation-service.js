@@ -21,6 +21,7 @@ const TRANSLATION_TEST_TIMEOUT_MS = 30000;
 const { normalizeLanguageCode, isChineseLanguageCode } = require('../utils/language-codes');
 const { DEFAULT_THINKING_CONFIG } = require('./reasoning/reasoning-controller');
 const ai = require('./engine/ai-engine');
+const deepl = require('./engine/deepl');
 const google = require('./engine/google');
 const builtinEngines = [
     require('./engine/bilibili'),
@@ -30,7 +31,7 @@ const builtinEngines = [
     require('./engine/yandex'),
     require('./engine/doubao-web')
 ];
-const engines = new Map([ai, google, ...builtinEngines].map(engine => [engine.providerId, engine]));
+const engines = new Map([ai, deepl, google, ...builtinEngines].map(engine => [engine.providerId, engine]));
 
 function getEngine(providerId) {
     return engines.get(providerId) || ai;
@@ -45,6 +46,7 @@ function getProviderId(endpointInfo) {
     const endpoint = endpointInfo?.endpoint;
     const engine = engines.get(endpoint?.providerId);
     if (endpoint?.builtin === true && engine?.builtin && endpoint.url === engine.builtin.url) return engine.providerId;
+    if (endpoint?.builtin !== true && endpoint?.type === 'deepl') return 'deepl';
     return 'ai';
 }
 

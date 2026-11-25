@@ -46,6 +46,7 @@ function isSavedContextMaxMessages(value) {
  * @property {string[]} models - List of available models
  * @property {string[]} remoteModels - Last fetched remote model list, memory only
  * @property {Object} extraParams - Extra API parameters
+ * @property {string} [type] - Custom provider type; omitted for AI endpoints
  * @property {boolean} [builtin] - Runtime-only built-in endpoint, not editable
  * @property {string} [providerId] - Runtime-only identity from the engine registry
  */
@@ -76,8 +77,15 @@ class EndpointManager {
         // Load from settings
         this._loadFromSettings();
         const builtinConfigChanged = this._registerBuiltinEndpoints();
+        let typedConfigChanged = false;
+        for (const config of [this.receiveConfig, this.sendConfig, this.fallbackConfig]) {
+            if (this.getEndpoint(config.endpoint)?.type === 'deepl' && config.model) {
+                config.model = '';
+                typedConfigChanged = true;
+            }
+        }
 
-        if (this._hasPersistedRemoteModels || builtinConfigChanged) {
+        if (this._hasPersistedRemoteModels || builtinConfigChanged || typedConfigChanged) {
             this._saveToSettings();
         }
     }
@@ -145,19 +153,21 @@ class EndpointManager {
         // Load endpoints
         if (settings.endpoints && typeof settings.endpoints === 'object') {
             for (const [name, endpoint] of Object.entries(settings.endpoints)) {
-                if (endpoint && endpoint.url) {
+                if (endpoint && (endpoint.url || endpoint.type === 'deepl')) {
                     if (Object.prototype.hasOwnProperty.call(endpoint, 'remoteModels')) {
                         this._hasPersistedRemoteModels = true;
                     }
 
-                    this.endpoints.set(name, {
+                    const loaded = {
                         name,
                         url: endpoint.url || '',
                         key: endpoint.key || '',
-                        models: Array.isArray(endpoint.models) ? endpoint.models : [],
+                        models: endpoint.type === 'deepl' ? [] : (Array.isArray(endpoint.models) ? endpoint.models : []),
                         remoteModels: [],
                         extraParams: endpoint.extraParams || {}
-                    });
+                    };
+                    if (endpoint.type === 'deepl') loaded.type = 'deepl';
+                    this.endpoints.set(name, loaded);
                 }
             }
         }
@@ -200,6 +210,7 @@ class EndpointManager {
                 models: endpoint.models,
                 extraParams: endpoint.extraParams
             };
+            if (endpoint.type === 'deepl') endpointsObj[name].type = 'deepl';
         }
 
         this.mod.settings.endpoints = endpointsObj;
@@ -384,9 +395,10 @@ class EndpointManager {
      * @param {string} name - Endpoint name
      * @param {string} url - API URL
      * @param {string} key - API key
+     * @param {string} type - Custom provider type: ai or deepl
      * @returns {{success: boolean, message: string}}
      */
-    addEndpoint(name, url, key) {
+    addEndpoint(name, url, key, type = 'ai') {
         // Validate parameters
         if (!name || typeof name !== 'string' || name.trim() === '') {
             return { success: false, message: 'endpointNameRequired' };
@@ -398,6 +410,9 @@ class EndpointManager {
 
         if (!key || typeof key !== 'string' || key.trim() === '') {
             return { success: false, message: 'endpointKeyRequired' };
+        }
+        if (type !== 'ai' && type !== 'deepl') {
+            return { success: false, message: 'endpointTypeInvalid' };
         }
 
         // Normalize name
@@ -417,8 +432,9 @@ class EndpointManager {
         }
 
         // Validate URL format
+        let normalizedUrl;
         try {
-            new URL(url.trim());
+            normalizedUrl = this._normalizeEndpointUrl(url, type);
         } catch (e) {
             return { success: false, message: 'invalidEndpointUrl' };
         }
@@ -426,17 +442,31 @@ class EndpointManager {
         // Create endpoint
         const endpoint = {
             name: normalizedName,
-            url: url.trim().replace(/\/+$/, '').replace(/\/chat\/completions\/?$/, ''), // Remove trailing slash and specific path
+            url: normalizedUrl,
             key: key.trim(),
             models: [],
             remoteModels: [],
             extraParams: {}
         };
+        if (type === 'deepl') endpoint.type = 'deepl';
 
+        const previousSettings = this._snapshotSettings();
         this.endpoints.set(normalizedName, endpoint);
-        this._saveToSettings();
+        try {
+            if (this._saveToSettings() === false) throw new Error('Failed to save settings');
+        } catch (error) {
+            this.endpoints.delete(normalizedName);
+            this._restoreSettings(previousSettings);
+            throw error;
+        }
 
         return { success: true, message: 'endpointAdded', name: normalizedName };
+    }
+
+    _normalizeEndpointUrl(url, type = 'ai') {
+        if (type === 'deepl') return getEngine('deepl').normalizeBaseUrl(url);
+        new URL(url.trim());
+        return url.trim().replace(/\/+$/, '').replace(/\/chat\/completions\/?$/, '');
     }
 
     /**
@@ -511,26 +541,37 @@ class EndpointManager {
             return { success: false, message: 'builtinEndpointReadOnly' };
         }
         const normalizedName = endpoint.name;
+        if (updates.type !== undefined && updates.type !== (endpoint.type || 'ai')) {
+            return { success: false, message: 'endpointTypeInvalid' };
+        }
 
-        // Apply updates
+        let normalizedUrl;
         if (updates.url !== undefined) {
             try {
-                new URL(updates.url.trim());
-                endpoint.url = updates.url.trim().replace(/\/+$/, '').replace(/\/chat\/completions\/?$/, '');
+                normalizedUrl = this._normalizeEndpointUrl(updates.url, endpoint.type);
             } catch (e) {
                 return { success: false, message: 'invalidEndpointUrl' };
             }
         }
 
-        if (updates.key !== undefined) {
-            endpoint.key = updates.key.trim();
+        if (endpoint.type === 'deepl' && updates.key !== undefined && (typeof updates.key !== 'string' || !updates.key.trim())) {
+            return { success: false, message: 'endpointKeyRequired' };
         }
 
-        if (updates.extraParams !== undefined) {
-            endpoint.extraParams = { ...endpoint.extraParams, ...updates.extraParams };
+        const previousEndpoint = { ...endpoint };
+        const previousSettings = this._snapshotSettings();
+        try {
+            if (normalizedUrl !== undefined) endpoint.url = normalizedUrl;
+            if (updates.key !== undefined) endpoint.key = updates.key.trim();
+            if (updates.extraParams !== undefined) {
+                endpoint.extraParams = { ...endpoint.extraParams, ...updates.extraParams };
+            }
+            if (this._saveToSettings() === false) throw new Error('Failed to save settings');
+        } catch (error) {
+            Object.assign(endpoint, previousEndpoint);
+            this._restoreSettings(previousSettings);
+            throw error;
         }
-
-        this._saveToSettings();
 
         return { success: true, message: 'endpointUpdated', name: normalizedName };
     }
@@ -891,17 +932,25 @@ class EndpointManager {
             Array.from(this.endpoints.values()).find(endpoint => endpoint.name.toLowerCase() === normalizedName) || null;
     }
 
-    /** Built-in webpage engines and Google have no selectable model. */
+    getProviderId(nameOrEndpoint) {
+        if (typeof nameOrEndpoint === 'string' && nameOrEndpoint.trim().toLowerCase() === 'google') return 'google';
+        const endpoint = typeof nameOrEndpoint === 'string' ? this.getEndpoint(nameOrEndpoint) : nameOrEndpoint;
+        if (endpoint?.builtin === true && this.endpoints.get(endpoint.name) === endpoint) return endpoint.providerId;
+        return endpoint?.type === 'deepl' ? 'deepl' : 'ai';
+    }
+
+    /** DeepL, built-in webpage engines and Google have no selectable model. */
     supportsModels(nameOrEndpoint) {
         const endpoint = typeof nameOrEndpoint === 'string' ? this.getEndpoint(nameOrEndpoint) : nameOrEndpoint;
         if (!endpoint) return false;
-        return !endpoint.builtin || Boolean(getEngine(endpoint.providerId)?.supportsModels);
+        if (this.getProviderId(endpoint) === 'deepl') return false;
+        return !endpoint.builtin || Boolean(getEngine(this.getProviderId(endpoint))?.supportsModels);
     }
 
     supportsContext(nameOrEndpoint) {
         if (typeof nameOrEndpoint === 'string' && nameOrEndpoint.trim().toLowerCase() === 'google') return false;
         const endpoint = typeof nameOrEndpoint === 'string' ? this.getEndpoint(nameOrEndpoint) : nameOrEndpoint;
-        return !!endpoint && (endpoint.builtin !== true || endpoint.providerId === 'bilibili');
+        return !!endpoint && ['ai', 'deepl', 'bilibili'].includes(this.getProviderId(endpoint));
     }
 
     getContextSavedMaxMessages() {

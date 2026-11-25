@@ -9,7 +9,7 @@ const { getThinkingCapability, DEFAULT_THINKING_MODE } = require('./core/reasoni
 
 const DONATION_ADDRESS = '0x2548cf7cE5d6336D7160C336Ed3F5b2247aE25e6';
 const DIRECTIONS = ['receive', 'send', 'fallback'];
-const TRADITIONAL_PROVIDERS = new Set(['google', 'microsoft', 'alibaba', 'yandex', 'lara', 'doubao-web']);
+const TRADITIONAL_PROVIDERS = new Set(['google', 'microsoft', 'alibaba', 'yandex', 'lara', 'doubao-web', 'deepl']);
 const READ_ACTIONS = new Set(['models:fetch', 'cache:search', 'endpoint:test', 'context:history']);
 const booleanSetting = (defaultValue = true) => ({ type: 'boolean', default: defaultValue });
 const languageSetting = (defaultValue, allowAuto = true) => ({
@@ -48,6 +48,12 @@ function maskApiKey(key) {
   return `${trimmed.slice(0, 3)}••••••••${trimmed.slice(-4)}`;
 }
 
+function endpointThinkingCapability(endpoint, model, mode) {
+  const capability = getThinkingCapability({ endpoint, model: endpoint?.providerId === 'deepl' ? '' : model, mode });
+  if (endpoint?.providerId === 'deepl') capability.note = 'thinkingInterfaceUnsupportedNote';
+  return capability;
+}
+
 class SettingsService extends EventEmitter {
   constructor(mod, translator) {
     super();
@@ -63,12 +69,13 @@ class SettingsService extends EventEmitter {
     const settings = Object.fromEntries(Object.entries(SETTINGS_SCHEMA).map(([key, schema]) => [key, this._getSetting(key, schema)]));
     const endpoints = [{ name: 'google', displayName: this._text('googleTranslate'), url: '', builtin: true, providerId: 'google', translationType: 'traditional', supportsContext: false, supportsModels: false, models: [], remoteModels: [], hasKey: false, maskedKey: '' }];
     for (const endpoint of this.endpointManager.listEndpoints()) {
-      const providerId = endpoint.builtin === true ? endpoint.providerId : 'ai';
+      const providerId = this.endpointManager.getProviderId(endpoint);
       endpoints.push({
         name: endpoint.name,
         displayName: this.endpointManager.getEndpointDisplayName(endpoint, this._text.bind(this)),
         url: endpoint.url || '', builtin: endpoint.builtin === true,
         providerId,
+        ...(endpoint.builtin === true ? {} : { type: providerId === 'deepl' ? 'deepl' : 'ai' }),
         translationType: TRADITIONAL_PROVIDERS.has(providerId) ? 'traditional' : 'ai',
         supportsContext: this.endpointManager.supportsContext(endpoint),
         supportsModels: this.endpointManager.supportsModels(endpoint),
@@ -89,7 +96,7 @@ class SettingsService extends EventEmitter {
         displayName: endpoint ? (config.model ? `${endpoint.displayName}: ${config.model}` : endpoint.displayName) : config.endpoint,
         valid: !!endpoint, builtin: endpoint?.builtin || false,
         supportsModels: endpoint?.supportsModels || false, isGoogle: config.endpoint === 'google',
-        thinkingControl: getThinkingCapability({ endpoint, model: config.model || '', mode: settings[`thinking${title}Mode`] })
+        thinkingControl: endpointThinkingCapability(endpoint, config.model || '', settings[`thinking${title}Mode`])
       };
       for (const key of ['errorType', 'usedFallback', 'primaryModel', 'primaryErrorType', 'fallbackModel', 'fallbackErrorType']) {
         if (typeof runtime[key] === 'string' || typeof runtime[key] === 'boolean') directions[direction][key] = runtime[key];
@@ -132,13 +139,17 @@ class SettingsService extends EventEmitter {
   async _execute(action, payload) {
     switch (action) {
       case 'settings:set': return this._setSetting(payload.key, payload.value);
-      case 'endpoint:add':
+      case 'endpoint:add': {
         for (const [key, message] of [['name', 'endpointNameRequired'], ['url', 'endpointUrlRequired'], ['key', 'endpointKeyRequired']]) {
           if (typeof payload[key] !== 'string' || !payload[key].trim()) this._invalid(message);
         }
-        return this._endpointMutation(() => this.translator.addEndpoint(payload.name, payload.url, payload.key), payload);
+        const type = payload.type === undefined ? 'ai' : payload.type;
+        if (!['ai', 'deepl'].includes(type)) this._invalid('endpointTypeInvalid');
+        return this._endpointMutation(() => this.translator.addEndpoint(payload.name, payload.url, payload.key, type), payload);
+      }
       case 'endpoint:update': {
         const name = this._endpointName(payload.name);
+        if (payload.type !== undefined) this._invalid('endpointTypeInvalid');
         const updates = {};
         if (payload.url !== undefined) {
           if (typeof payload.url !== 'string' || !payload.url.trim()) this._invalid('endpointUrlRequired');
@@ -342,8 +353,8 @@ class SettingsService extends EventEmitter {
       const title = direction[0].toUpperCase() + direction.slice(1);
       const config = this.translator[`get${title}Config`]();
       const selected = this.endpointManager.getEndpoint(config.endpoint);
-      const endpoint = selected && { url: selected.url, builtin: selected.builtin === true, providerId: selected.builtin === true ? selected.providerId : 'ai' };
-      const capability = getThinkingCapability({ endpoint, model: config.model || '', mode: value });
+      const endpoint = selected && { url: selected.url, builtin: selected.builtin === true, providerId: this.endpointManager.getProviderId(selected) };
+      const capability = endpointThinkingCapability(endpoint, config.model || '', value);
       if (value !== DEFAULT_THINKING_MODE && !capability.options.includes(value)) this._invalid(schema.error(), input);
     }
     const effectiveValue = schema.normalize ? schema.normalize(value) : value;
