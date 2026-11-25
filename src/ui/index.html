@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>translate-chat-ai</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="titlebar" id="titlebar">
+    <span class="window-name">translate-chat-ai</span>
+    <div class="window-controls">
+      <button id="window-minimize" class="window-button" type="button" aria-label="Minimize">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5h10"/></svg>
+      </button>
+      <button id="window-maximize" class="window-button" type="button" aria-label="Maximize">
+        <svg class="maximize-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5h9v9h-9z"/></svg>
+        <svg class="restore-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5h7v7h-7zM3.5 10.5v-7h7"/></svg>
+      </button>
+      <button id="window-close" class="window-button window-close" type="button" aria-label="Close">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>
+      </button>
+    </div>
+  </header>
+  <div id="loading" class="loading" role="status">
+    <p id="loading-message">…</p>
+    <button id="retry" class="button" type="button" hidden></button>
+  </div>
+  <main id="app" class="page" hidden></main>
+  <div id="select-menu" class="select-menu" role="listbox" hidden></div>
+  <div id="confirm-overlay" class="overlay confirm-overlay" hidden>
+    <section class="dialog confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+      <h2 id="confirm-title" tabindex="-1"></h2>
+      <p id="confirm-body" class="confirm-body"></p>
+      <div class="dialog-actions">
+        <button id="confirm-cancel" class="button" type="button"></button>
+        <button id="confirm-accept" class="button button-danger" type="button"></button>
+      </div>
+    </section>
+  </div>
+  <div id="feedback" class="feedback" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

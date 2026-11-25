@@ -1,8 +1,14 @@
 # TERA Translate Chat AI
 
-TERA chat translation plugin. Supports Google Translate (default), Bilibili, Microsoft, Lara, Alibaba Web, Yandex, Doubao Web and custom AI, with separate receive, send and fallback selections.
+TERA chat translation plugin. Supports Google Translate (default), Bilibili, Microsoft, Lara, Alibaba, Yandex, Doubao and custom AI, with separate receive, send and fallback selections.
 
 [English](README.md) | [简体中文](README-zh.md)
+
+## Requirements
+
+Use the **[beta branch of TERA Toolbox](https://github.com/tera-private-toolbox/tera-toolbox/tree/beta)**. The `master` branch is not supported. The current baseline is Electron **16.0.2** with Node **16.9.1**, as supplied by Toolbox.
+
+Start Toolbox in **GUI mode** to open the local settings window and manage configuration and API logging. CLI mode uses saved settings; to change them without the window, stop Toolbox, edit this module's `config.json`, then restart.
 
 ---
 
@@ -23,16 +29,16 @@ TERA chat translation plugin. Supports Google Translate (default), Bilibili, Mic
     *   Google remains the default and uses the existing GTX/Dict interfaces.
 
 *   **Built-in Free Interfaces**:
-    *   Bilibili, Microsoft, Lara, Alibaba Web, Yandex and Doubao Web can be selected without adding an API key.
+    *   Bilibili, Microsoft, Lara, Alibaba, Yandex and Doubao can be selected without adding an API key.
     *   Bilibili offers three fixed model shortcuts; the other free interfaces do not require a model.
 
 *   **AI Translation Interface**:
     *   Supports adding OpenAI-compatible API endpoints.
     *   Works with ChatGPT, Gemini, DeepSeek,etc.
-    *   Requires obtaining an API key and adding it via command.
+    *   Add your API URL and key in the window's interface manager.
 
 *   **Context Reference Translation**:
-    *   **Feature Description**: When using AI models, this feature can be enabled. The plugin sends recent chat history, current speaker, channel information, and other contextual data to the AI, allowing the model to translate based on conversation context for more natural and accurate results.
+    *   **Feature Description**: Context can be enabled when the primary interface is custom AI or Bilibili Index-Translate. The plugin sends recent chat history, the current speaker and channel information to the AI so it can translate with the conversation in mind.
     
     *   **Usage Example**:
         
@@ -59,7 +65,8 @@ TERA chat translation plugin. Supports Google Translate (default), Bilibili, Mic
         
     *   **Important Notes**:
         - More context messages increase input token consumption
-        - Context is used by custom AI and Bilibili models; the other built-in interfaces receive only the current text
+        - Receive and send follow their own primary interfaces. Selecting an interface without context support turns context off for that direction and remembers its count; switching back restores it. A direction originally set to `0` stays off.
+        - Fallback selection does not change context switches or counts. Traditional interfaces, including Lara and Doubao, receive only the current text and do not support chat context.
 
 *   **Local Cache**:
     *   Caches translated content locally; identical content does not require repeated API requests.
@@ -68,17 +75,17 @@ TERA chat translation plugin. Supports Google Translate (default), Bilibili, Mic
     *   Supports manual save, search, and conditional deletion of cache.
 
 *   **Graphical User Interface (GUI)**:
-    *   Type `/8 translate` to open the graphical settings interface.
-    *   Switch translation engines, set languages, manage cache, etc.
-    *   Receive, send and fallback settings show the current interface/model. **[Select Interface]** opens a shared selection page with separate built-in and custom AI sections, with up to 20 choices per page.
-    *   Browsing, returning and closing do not change the selection. Choosing an interface/model saves it; a save failure restores the previous choice and reports the error on the selection page.
+    *   Type `/8 translate` to open a separate local settings window with its own title bar.
+    *   Languages, context, cache and receive/send/fallback selections are available on one page.
+    *   Valid setting changes save immediately. A failed change reports an error and keeps the previous setting.
+    *   Expand custom interfaces on the page to manage API keys and model lists. Expand cache management to search or delete entries.
     *   The interface includes 7 built-in languages: English (`en`), Simplified Chinese (`zh-Hans`), Traditional Chinese (`zh-Hant`), German (`de`), Spanish (`es`), French (`fr`), and Russian (`ru`).
-    *   Switch with `/8 translate interface <language_code>`. Switching uses the bundled language files and does not require a translation API.
+    *   Select **Interface Language** in the window. Switching uses the bundled language files and does not require a translation API.
 
 ### Supported Chat Translation Language Codes
 `am, ar, az, be, bg, bn, ca, cs, da, de, el, en, es, et, eu, fa, fi, fr, gu, he, hi, hr, hu, hy, is, it, ja, ka, kn, ko, ku, lo, lt, lv, ml, mr, ms, nl, no, or, pa, pl, pt, ro, ru, sk, sl, sq, sr, sv, ta, te, th, tl, tr, uk, ur, vi, yo, zh-Hans, zh-Hant, auto`
 
-Chinese uses the BCP 47 script tags `zh-Hans` (Simplified) and `zh-Hant` (Traditional). Existing `zh` / `zh-TW` settings and cache keys migrate automatically, and these two legacy command aliases remain accepted. Chinese scripts still skip translation between each other; this does not add script conversion. Google requests map these tags to its existing `zh` / `zh-TW` parameters.
+Chinese uses the BCP 47 script tags `zh-Hans` (Simplified) and `zh-Hant` (Traditional). Existing `zh` / `zh-TW` settings and cache keys migrate automatically. Chinese scripts still skip translation between each other; this does not add script conversion. Google requests map these tags to its existing `zh` / `zh-TW` parameters.
 
 Language detection bundles [ELD 2.1.1](https://www.npmjs.com/package/eld/v/2.1.1) with the medium M60 database. It loads synchronously and works offline. See [the bundled detector notes](lib/language-detector/README.md) for source, license and build details.
 
@@ -86,9 +93,9 @@ Language detection bundles [ELD 2.1.1](https://www.npmjs.com/package/eld/v/2.1.1
 
 ## Quick Start
 
-1.  **Usage**: The plugin runs automatically after entering the game, using Google Translate by default.
-2.  **Settings**:
-    *   Type `/8 translate` to open the settings interface.
+1. Start TERA Toolbox **beta** in GUI mode, then enter the game. The plugin uses Google Translate by default.
+2. Type `/8 translate` to open the settings window. Choose source, receive target and send languages, then set the receive, send and fallback interfaces on the same page.
+3. Change a switch or selection to apply it immediately. For numeric fields, use **Apply** or press Enter. Use interface management for API keys and models, and cache management for searching or deleting stored translations.
 
 ### Built-in Language Rules
 
@@ -116,23 +123,27 @@ The primary interface has 90 seconds to complete a translation, and the fallback
 
 ## AI Interface Configuration
 
-### 1. Add Endpoint
-Use a command to add your API service.
-Format: `/8 translate endpoint add <name> <API_URL> <key>`
-```bash
-/8 translate endpoint add mygpt https://api.openai.com/v1 sk-your-api-key...
-```
+### 1. Add an Interface
+
+Open the settings window and its interface manager. Add a custom interface by entering these fields, then save the form:
+
+| Field | Example |
+| :--- | :--- |
+| Name | `mygpt` |
+| API URL | `https://api.openai.com/v1` |
+| API Key | `sk-your-api-key...` |
+
 *Note: API URL typically ends with `/v1`, do not include `/chat/completions` (it will be auto-stripped even if included).*
 
-### 2. Select Endpoint in GUI and Fetch Models
-Open `/8 translate` and click **[Select Interface]** in receive, send or fallback settings. In the custom AI section, select the current model for that direction or the first configured model, or open the model page and use **Fetch Models**. **[Back to Interfaces]** returns to the selector. Choosing a model saves the selection and returns to the main page.
+### 2. Manage Models and Select an Interface
 
-### 3. Fallback When Fetching Fails
-If the GUI fails to fetch the remote model list, you can manually set models with a command.
+In the interface manager, use **Fetch Models** to retrieve the provider's model list. Add the models you want to use to the local list. You can also enter a model name manually, such as `gpt-4o-mini`, and add it to that list when fetching is unavailable. Use **Search models** to filter large lists; saved and remote models each show up to 50 entries per page.
 
-```
-/8 translate endpoint models mygpt gpt-4o-mini,gpt-3.5-turbo
-```
+On the main page, select the interface and model separately for receive, send and fallback. Built-in interfaces are ready to select; only Bilibili requires a model selection. Each valid selection saves immediately.
+
+### 3. Cache Management
+
+The main page shows cache usage and controls its capacity, auto-save interval, write threshold and cleanup ratio. The write threshold saves the cache after that many additions or updates, without waiting for the next timed save. Expand cache management to search original text or translations and view up to 50 results. Remove entries by source language, target language or keyword; check the condition and value before confirming deletion. **Save Now** writes the current cache to disk.
 
 ---
 
@@ -170,88 +181,58 @@ The longer the source text and translated text, the more input and output tokens
 >
 > DeepSeek V4 enables thinking by default. Thinking may improve translation quality, but it generates reasoning tokens and increases both cost and latency. Disabling thinking lowers cost and latency, usually returning the translation in about 1 second.
 >
-> After selecting a `deepseek-v4` model in the GUI, a `Thinking` text appears after the receive, send, and fallback model rows. Click the text to switch thinking mode separately for receive, send, and fallback directions; green means default thinking, and normal gray means thinking disabled.
+> Use the **Thinking** selector in each receive, send or fallback card to choose **Off** or **Default**. Automatic control currently applies only to models whose names contain `deepseek-v4`: **Off** disables thinking, while **Default** retains the interface's own parameters and provider defaults. Built-in Bilibili keeps thinking disabled.
 
 **Configuration Example:**
-```bash
-/8 translate endpoint add deepseek https://api.deepseek.com/v1 sk-api-key
-```
+
+| Field | Value |
+| :--- | :--- |
+| Name | `deepseek` |
+| API URL | `https://api.deepseek.com/v1` |
+| API Key | Your key, for example `sk-api-key` |
+| Models | `deepseek-v4-flash`, `deepseek-v4-pro` |
 
 ### OpenRouter
 
 [OpenRouter](https://openrouter.ai/) offers various free and paid models. Users who have purchased $10 or more in credits can enjoy 20 requests per minute and 1000 calls per day for free models. Paid models are charged based on usage.
 
 **Configuration Example:**
-```bash
-/8 translate endpoint add openrouter https://openrouter.ai/api/v1 sk-api-key
-```
+
+| Field | Value |
+| :--- | :--- |
+| Name | `openrouter` |
+| API URL | `https://openrouter.ai/api/v1` |
+| API Key | Your key, for example `sk-api-key` |
+| Models | Fetch the model list or enter the provider's model ID manually |
 
 ### Google Gemini
 
 **Configuration Example:**
-```bash
-/8 translate endpoint add gemini https://generativelanguage.googleapis.com/v1beta/openai api-key
-```
+
+| Field | Value |
+| :--- | :--- |
+| Name | `gemini` |
+| API URL | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| API Key | Your key, for example `api-key` |
+| Models | Fetch the model list or enter the provider's model ID manually |
 
 > ⚠️ **Note**: The Gemini endpoint URL differs from the standard OpenAI format. The base path is `https://generativelanguage.googleapis.com/v1beta/openai`.
 
 ---
 ## Interface Preview
 
-![Interface Preview](https://i.imgur.com/Okeqild.jpeg)
+![Translation settings window](docs/images/settings-en.png)
 
 ---
 
 ## Command List
 
-### Basic Commands
 | Command | Description |
 | :--- | :--- |
-| `/8 translate gui` | Open graphical settings interface |
-| `/8 translate list` | View command help |
+| `/8 translate` | Open the settings window |
+| `/8 translate gui` | Open the settings window |
 
-### Configuration Commands
-| Command | Description |
-| :--- | :--- |
-| `/8 translate config enabled <true/false>` | Enable/disable plugin (alias: `on/off`) |
-| `/8 translate config sendMode <true/false>` | Enable/disable send translation mode |
-| `/8 translate config sourceLang <code>` | Set source language (default `auto`) |
-| `/8 translate config targetLang <code>` | Set receive target language (e.g., `zh-Hans`) |
-| `/8 translate config sendLang <code>` | Set send target language (e.g., `en`) |
-| `/8 translate config thinkingReceiveMode <off/default>` | Set receive thinking mode; currently only applies automatically to `deepseek-v4` models |
-| `/8 translate config thinkingSendMode <off/default>` | Set send thinking mode; currently only applies automatically to `deepseek-v4` models |
-| `/8 translate config thinkingFallbackMode <off/default>` | Set fallback thinking mode; currently only applies automatically to `deepseek-v4` models |
-| `/8 translate config contextReceiveMaxMessages <off\|0-100\|unlimited>` | Set receive context count (`off`/`0` disables receive context, `unlimited` removes the limit) |
-| `/8 translate config contextSendMaxMessages <off\|0-100\|unlimited>` | Set send context count (`off`/`0` disables send context, `unlimited` removes the limit) |
-| `/8 translate config interfaceLanguage <code>` | Set the built-in interface language |
-| `/8 translate interface list` | List the 7 built-in interface languages |
-| `/8 translate interface <code>` | Switch interface language without a translation API |
-
-### Endpoint Management Commands
-| Command | Description |
-| :--- | :--- |
-| `/8 translate endpoint list` | List all configured endpoints |
-| `/8 translate endpoint add <name> <URL> <Key>` | Add a new API endpoint |
-| `/8 translate endpoint fetch-models <name>` | Fetch supported models from remote API |
-| `/8 translate endpoint models <name> <model...>` | Manually set supported models for an endpoint as a fallback (comma-separated) |
-| `/8 translate endpoint delete <name>` | Delete the specified endpoint |
-| `/8 translate endpoint receive <name> [model]` | Set endpoint and model for receive channel |
-| `/8 translate endpoint send <name> [model]` | Set endpoint and model for send channel |
-| `/8 translate endpoint fallback <name> [model]` | Set endpoint and model for fallback channel |
-
-### Cache Management Commands
-| Command | Description |
-| :--- | :--- |
-| `/8 translate config useCache <true/false>` | Enable/disable cache |
-| `/8 translate cache save` | Save in-memory cache to disk |
-| `/8 translate cache search <keyword>` | Search cache content |
-| `/8 translate cache remove lang <code>` | Delete cache by source language |
-| `/8 translate cache remove to <code>` | Delete cache by target language |
-| `/8 translate cache remove keyword <keyword>` | Delete cache entries containing keyword |
-| `/8 translate config cacheMaxSize <number>` | Set maximum cache entries (default 20000) |
-| `/8 translate config cacheInterval <minutes>` | Set auto-save interval (default 10) |
-| `/8 translate config cacheWriteThreshold <number>` | Set cache write threshold (default 100) |
-| `/8 translate config cacheCleanupPercentage <0.2>` | Set cleanup deletion ratio (default 0.2) |
+Plugin and send-mode switches, API logging, languages, thinking, context, interface/model and cache settings are managed in the settings window.
 
 ---
 

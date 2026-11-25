@@ -13,6 +13,7 @@
 
 const request = require('node-fetch');
 const { getEngine, listBuiltinEngines } = require('../core/translation-service');
+const { clampContextMaxMessages } = require('./context-manager');
 
 const CHROME_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 
@@ -30,6 +31,10 @@ function freezeBuiltinValue(value) {
         return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, item]) => [key, freezeBuiltinValue(item)])));
     }
     return value;
+}
+
+function isSavedContextMaxMessages(value) {
+    return Number.isInteger(value) && (value === -1 || (value >= 0 && value <= 100));
 }
 
 /**
@@ -201,7 +206,7 @@ class EndpointManager {
         this.mod.settings.receive = { ...this.receiveConfig };
         this.mod.settings.send = { ...this.sendConfig };
         this.mod.settings.fallback = { ...this.fallbackConfig };
-        this.mod.saveSettings();
+        return this.mod.saveSettings();
     }
 
     /**
@@ -459,19 +464,29 @@ class EndpointManager {
         }
         normalizedName = endpoint.name;
 
-        // Check if in use
-        if (this.receiveConfig.endpoint === normalizedName) {
-            this.receiveConfig = { endpoint: 'google', model: '' };
+        const previousEndpoints = new Map(this.endpoints);
+        const previousConfigs = ['receive', 'send', 'fallback'].map(direction => [direction, this[`${direction}Config`]]);
+        const previousSettings = this._snapshotSettings();
+        const contextDirections = [];
+        try {
+            for (const direction of ['receive', 'send', 'fallback']) {
+                if (this.getEndpoint(this[`${direction}Config`].endpoint) !== endpoint) continue;
+                this[`${direction}Config`] = { endpoint: 'google', model: '' };
+                if (direction !== 'fallback') contextDirections.push(direction);
+            }
+            this.endpoints.delete(normalizedName);
+            const contextChanged = this.syncContextSettings(contextDirections);
+            if (this._saveToSettings() === false) throw new Error('Failed to save settings');
+            if (contextChanged && typeof this.onContextSettingsChanged === 'function') {
+                this.onContextSettingsChanged(this.mod.settings.context);
+            }
+        } catch (error) {
+            this.endpoints.clear();
+            for (const [key, value] of previousEndpoints) this.endpoints.set(key, value);
+            for (const [direction, config] of previousConfigs) this[`${direction}Config`] = config;
+            this._restoreSettings(previousSettings);
+            throw error;
         }
-        if (this.sendConfig.endpoint === normalizedName) {
-            this.sendConfig = { endpoint: 'google', model: '' };
-        }
-        if (this.fallbackConfig.endpoint === normalizedName) {
-            this.fallbackConfig = { endpoint: 'google', model: '' };
-        }
-
-        this.endpoints.delete(normalizedName);
-        this._saveToSettings();
 
         return { success: true, message: 'endpointRemoved', name: normalizedName };
     }
@@ -745,26 +760,37 @@ class EndpointManager {
         };
     }
 
-    /** Save a selection atomically so a failed write cannot change the active endpoint. */
-    _commitDirectionConfig(direction, config) {
-        const configKey = `${direction}Config`;
-        const previousConfig = this[configKey];
+    _snapshotSettings() {
         const settings = this.mod.settings;
-        const previousSettings = ['endpoints', 'receive', 'send', 'fallback'].map(key => ({
+        return ['endpoints', 'receive', 'send', 'fallback', 'context'].map(key => ({
             key,
             exists: Object.prototype.hasOwnProperty.call(settings, key),
             value: settings[key]
         }));
+    }
 
+    _restoreSettings(snapshot) {
+        for (const { key, exists, value } of snapshot) {
+            if (exists) this.mod.settings[key] = value;
+            else delete this.mod.settings[key];
+        }
+    }
+
+    /** Save the selection and its context state together before changing runtime context. */
+    _commitDirectionConfig(direction, config) {
+        const configKey = `${direction}Config`;
+        const previousConfig = this[configKey];
+        const previousSettings = this._snapshotSettings();
         this[configKey] = config;
         try {
-            this._saveToSettings();
+            const contextChanged = direction !== 'fallback' && this.syncContextSettings([direction]);
+            if (this._saveToSettings() === false) throw new Error('Failed to save settings');
+            if (contextChanged && typeof this.onContextSettingsChanged === 'function') {
+                this.onContextSettingsChanged(this.mod.settings.context);
+            }
         } catch (error) {
             this[configKey] = previousConfig;
-            for (const { key, exists, value } of previousSettings) {
-                if (exists) settings[key] = value;
-                else delete settings[key];
-            }
+            this._restoreSettings(previousSettings);
             throw error;
         }
     }
@@ -870,6 +896,43 @@ class EndpointManager {
         const endpoint = typeof nameOrEndpoint === 'string' ? this.getEndpoint(nameOrEndpoint) : nameOrEndpoint;
         if (!endpoint) return false;
         return !endpoint.builtin || Boolean(getEngine(endpoint.providerId)?.supportsModels);
+    }
+
+    supportsContext(nameOrEndpoint) {
+        if (typeof nameOrEndpoint === 'string' && nameOrEndpoint.trim().toLowerCase() === 'google') return false;
+        const endpoint = typeof nameOrEndpoint === 'string' ? this.getEndpoint(nameOrEndpoint) : nameOrEndpoint;
+        return !!endpoint && (endpoint.builtin !== true || endpoint.providerId === 'bilibili');
+    }
+
+    getContextSavedMaxMessages() {
+        const context = this.mod.settings.context || {};
+        return Object.fromEntries(['receive', 'send'].map(direction => {
+            const saved = context[`${direction}SavedMaxMessages`];
+            return [direction, isSavedContextMaxMessages(saved) ? saved : clampContextMaxMessages(context[`${direction}MaxMessages`])];
+        }));
+    }
+
+    syncContextSettings(directions = ['receive', 'send']) {
+        const previous = this.mod.settings.context;
+        const context = previous && typeof previous === 'object' && !Array.isArray(previous) ? { ...previous } : {};
+        for (const direction of directions) {
+            if (direction !== 'receive' && direction !== 'send') continue;
+            const field = `${direction}MaxMessages`;
+            const savedField = `${direction}SavedMaxMessages`;
+            if (this.supportsContext(this[`${direction}Config`].endpoint)) {
+                if (isSavedContextMaxMessages(context[savedField])) context[field] = context[savedField];
+                delete context[savedField];
+            } else {
+                if (!isSavedContextMaxMessages(context[savedField])) {
+                    context[savedField] = clampContextMaxMessages(context[field]);
+                }
+                context[field] = 0;
+            }
+        }
+        const changed = Object.keys(context).length !== Object.keys(previous || {}).length ||
+            Object.keys(context).some(key => context[key] !== previous?.[key]);
+        if (changed) this.mod.settings.context = context;
+        return changed;
     }
 
     getEndpointDisplayName(nameOrEndpoint, t = null) {

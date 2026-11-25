@@ -3,6 +3,13 @@
 const CONTEXT_MAX_MESSAGES_UNLIMITED = -1;
 const CONTEXT_MAX_MESSAGES_LIMIT = 100;
 
+function clampContextMaxMessages(value) {
+  const num = parseInt(value, 10);
+  if (isNaN(num)) return 0;
+  if (num === CONTEXT_MAX_MESSAGES_UNLIMITED) return CONTEXT_MAX_MESSAGES_UNLIMITED;
+  return Math.max(0, Math.min(CONTEXT_MAX_MESSAGES_LIMIT, num));
+}
+
 class ContextManager {
   constructor(config = {}) {
     this.history = new Map();
@@ -14,10 +21,7 @@ class ContextManager {
   }
 
   _clampMaxMessages(value) {
-    const num = parseInt(value, 10);
-    if (isNaN(num)) return 0;
-    if (num === CONTEXT_MAX_MESSAGES_UNLIMITED) return CONTEXT_MAX_MESSAGES_UNLIMITED;
-    return Math.max(0, Math.min(CONTEXT_MAX_MESSAGES_LIMIT, num));
+    return clampContextMaxMessages(value);
   }
 
   getChannelKey(packet, event) {
@@ -171,4 +175,4 @@ class ContextManager {
   }
 }
 
-module.exports = { ContextManager };
+module.exports = { ContextManager, clampContextMaxMessages };

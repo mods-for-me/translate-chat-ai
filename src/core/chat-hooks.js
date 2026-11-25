@@ -16,16 +16,6 @@ const { ChatQueueManager } = require('../managers/chat-queue-manager');
 const { handleTranslationError } = require('../utils/error-handler');
 const { assertActiveControl, createCancelledError, TRANSLATION_TASK_TIMEOUT_CODE } = require('../utils/request-timeout');
 
-// Channel number to config key mapping (receive only)
-const CHANNEL_KEY_MAP = Object.freeze({
-    0: 'say',      // Say
-    1: 'party',    // Party
-    2: 'guild',    // Guild
-    4: 'trade',    // Trade
-    32: 'team',    // Team
-    27: 'global'   // Global
-});
-
 /**
  * Normalize text for NA region
  * @param {string} str - Original text
@@ -167,7 +157,6 @@ class ChatHooks {
         const handler = (packet, version, event) => {
             if (this.disposed || !this.mod.settings.enabled) return;
             if (this.mod.game.me.is(event.gameId)) return;
-            if (!this._isReceiveChannelEnabled(event.channel)) return;
             this._handleIncoming(event, packet, version);
         };
 
@@ -222,20 +211,6 @@ class ChatHooks {
         for (const [packet, version] of OUTGOING_PACKETS) {
             this.mod.hook(packet, version, {}, event => handler(packet, version, event));
         }
-    }
-
-    /**
-     * Check whether receive translation is enabled for channel
-     * @private
-     * @param {number} channel
-     * @returns {boolean}
-     */
-    _isReceiveChannelEnabled(channel) {
-        if (channel === undefined || channel === null) return true;
-        const key = CHANNEL_KEY_MAP[channel];
-        if (!key) return true;
-        const cfg = this.mod.settings.receiveChannel || {};
-        return cfg[key] !== false;
     }
 
     _isContextEnabled() {
@@ -342,7 +317,7 @@ class ChatHooks {
 
     _canProcess(task) {
         return !this.disposed && task.sessionId === this.sessionId && this.mod.settings.enabled &&
-            (task.direction === 'send' ? this.mod.settings.sendMode : this._isReceiveChannelEnabled(task.event.channel));
+            (task.direction !== 'send' || this.mod.settings.sendMode);
     }
 
     _createContextOptions(task) {

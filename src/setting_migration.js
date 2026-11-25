@@ -11,15 +11,6 @@ const DefaultSettings = {
   useCache: true,
   interfaceLanguage: 'en',
 
-  receiveChannel: {
-    say: true,
-    party: true,
-    guild: true,
-    trade: true,
-    team: true,
-    global: true
-  },
-
   endpoints: {
 
   },
@@ -78,7 +69,6 @@ function isBeforeVersion(fromVersion, version) {
 module.exports = function MigrateSettings(fromVersion, toVersion, settings) {
   const migrated = Object.assign(clone(DefaultSettings), settings || {});
 
-  migrated.receiveChannel = mergeObject(DefaultSettings.receiveChannel, settings?.receiveChannel);
   migrated.receive = mergeObject(DefaultSettings.receive, settings?.receive);
   migrated.send = mergeObject(DefaultSettings.send, settings?.send);
   migrated.fallback = mergeObject(DefaultSettings.fallback, settings?.fallback);
@@ -103,6 +93,7 @@ module.exports = function MigrateSettings(fromVersion, toVersion, settings) {
   if (typeof settings?.useCache !== 'boolean' && typeof settings?.cache?.enabled === 'boolean') {
     migrated.useCache = settings.cache.enabled;
   }
+  delete migrated.receiveChannel;
   delete migrated.context.maxMessages;
   delete migrated.context.enabled;
   delete migrated.cache.enabled;

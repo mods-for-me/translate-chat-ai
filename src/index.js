@@ -11,55 +11,76 @@ const EndpointManager = require('./managers/endpoint-manager');
 const { TranslationService, AVAILABLE_LANGUAGES } = require('./core/translation-service');
 const ChatHooks = require('./core/chat-hooks');
 const CommandHandler = require('./command');
+const GuiHost = require('./gui-host');
+const { SettingsService } = require('./settings-service');
 const { defaultCacheManager } = require('./managers/cache-manager');
 const { ContextManager } = require('./managers/context-manager');
 const { normalizeLanguageCode } = require('./utils/language-codes');
+const { installSettingsPersistence } = require('./utils/settings-persistence');
 
 module.exports = class Translator {
   constructor(mod) {
     this.mod = mod;
-    this._normalizeLanguageSettings();
-    this.i18n = new I18nManager(mod);
-    this.endpointManager = new EndpointManager(mod);
-    this.translationService = new TranslationService(this.endpointManager, this.i18n);
-    this.translationService.setApiLogLogger(message => this.mod.log(message));
-    this.mod.settings.thinking = {
-      receiveMode: 'off',
-      sendMode: 'off',
-      fallbackMode: 'off',
-      ...(this.mod.settings.thinking || {})
-    };
-    this.translationService.setThinkingConfig(this.mod.settings.thinking);
-    if (this.mod.settings.context) {
-      if (this.mod.settings.context.enabled === false) {
-        this.mod.settings.context.receiveMaxMessages = 0;
-        this.mod.settings.context.sendMaxMessages = 0;
+    this.settingsPersistence = installSettingsPersistence(mod);
+    try {
+      this._normalizeLanguageSettings();
+      this.i18n = new I18nManager(mod);
+      this.endpointManager = new EndpointManager(mod);
+      this.translationService = new TranslationService(this.endpointManager, this.i18n);
+      this.translationService.setApiLogLogger(message => this.mod.log(message));
+      this.mod.settings.thinking = {
+        receiveMode: 'off',
+        sendMode: 'off',
+        fallbackMode: 'off',
+        ...(this.mod.settings.thinking || {})
+      };
+      this.translationService.setThinkingConfig(this.mod.settings.thinking);
+      if (this.mod.settings.context) {
+        if (this.mod.settings.context.enabled === false) {
+          this.mod.settings.context.receiveMaxMessages = 0;
+          this.mod.settings.context.sendMaxMessages = 0;
+        }
+        delete this.mod.settings.context.enabled;
       }
-      delete this.mod.settings.context.enabled;
+      if (this.endpointManager.syncContextSettings()) {
+        try {
+          Promise.resolve(this.mod.saveSettings()).catch(error => this.mod.error('Failed to save context settings:', error));
+        } catch (error) {
+          this.mod.error('Failed to save context settings:', error);
+        }
+      }
+      this.contextManager = new ContextManager(this.mod.settings.context || {});
+      this.endpointManager.onContextSettingsChanged = config => this.contextManager.updateConfig(config);
+
+      const cacheEnabled = this._normalizeCacheSettings();
+      const cacheConfig = this._buildCacheConfig(this.mod.settings.cache || {}, cacheEnabled);
+      defaultCacheManager.updateConfig(cacheConfig);
+
+      this.chatHooks = new ChatHooks(mod, this.translationService, this.i18n, this.contextManager);
+
+      // Async initialization
+      this._initAsync();
+
+      // UI and quick commands share validation and runtime settings effects.
+      this.settingsService = new SettingsService(mod, this);
+      this.gui = new GuiHost(mod, this, this.settingsService);
+      this.gui.init();
+      this.commandHandler = new CommandHandler(mod, this, this.settingsService, this.gui);
+      this.commandHandler.registerCommands();
+      this.chatHooks.setup();
+
+      // In-game welcome message
+      this.mod.game.on('leave_loading_screen', () => {
+        if (mod.settings.sendMode) {
+          this.mod.command.message(this.getStatusSummaryLine());
+          this.mod.command.message(this.getModelSummaryLine());
+        }
+      });
+      this.settingsPersistence.finishInitialization();
+    } catch (error) {
+      this.settingsPersistence.restore();
+      throw error;
     }
-    this.contextManager = new ContextManager(this.mod.settings.context || {});
-
-    const cacheEnabled = this._normalizeCacheSettings();
-    const cacheConfig = this._buildCacheConfig(this.mod.settings.cache || {}, cacheEnabled);
-    defaultCacheManager.updateConfig(cacheConfig);
-
-    this.chatHooks = new ChatHooks(mod, this.translationService, this.i18n, this.contextManager);
-
-    // Async initialization
-    this._initAsync();
-
-    // Initialize command handler
-    this.commandHandler = new CommandHandler(mod, this);
-    this.commandHandler.registerCommands();
-    this.chatHooks.setup();
-
-    // In-game welcome message
-    this.mod.game.on('leave_loading_screen', () => {
-      if (mod.settings.sendMode) {
-        this.mod.command.message(this.getStatusSummaryLine());
-        this.mod.command.message(this.getModelSummaryLine());
-      }
-    });
   }
 
   _normalizeLanguageSettings() {
@@ -121,6 +142,7 @@ module.exports = class Translator {
   // Endpoint Management
   getEndpointManager() { return this.endpointManager; }
   addEndpoint(name, url, key) { return this.endpointManager.addEndpoint(name, url, key); }
+  updateEndpoint(name, updates) { return this.endpointManager.updateEndpoint(name, updates); }
   removeEndpoint(name) { return this.endpointManager.removeEndpoint(name); }
   setEndpointModels(name, models) { return this.endpointManager.setModels(name, models); }
   fetchEndpointModels(name) { return this.endpointManager.fetchModels(name); }
@@ -134,6 +156,7 @@ module.exports = class Translator {
   getReceiveConfig() { return this.endpointManager.getReceiveConfig(); }
   getSendConfig() { return this.endpointManager.getSendConfig(); }
   getFallbackConfig() { return this.endpointManager.getFallbackConfig(); }
+  testEndpoint(options) { return this.translationService.testEndpoint(options); }
 
   // Translation
   getReceiveProvider() { return this.translationService.getReceiveProvider(); }
@@ -210,28 +233,6 @@ module.exports = class Translator {
   // Utility
   getSupportedLanguages() { return AVAILABLE_LANGUAGES; }
 
-  getReceiveChannelsSummary() {
-    const receiveChannel = this.mod.settings.receiveChannel || {};
-    const channelLabels = [
-      ['say', 'channelSay'],
-      ['party', 'channelParty'],
-      ['guild', 'channelGuild'],
-      ['trade', 'channelTrade'],
-      ['team', 'channelTeam'],
-      ['global', 'channelGlobal']
-    ];
-
-    const disabledChannels = channelLabels
-      .filter(([key]) => receiveChannel[key] === false)
-      .map(([, labelKey]) => this.i18n.t(labelKey));
-
-    if (disabledChannels.length === 0) {
-      return this.i18n.t('channelsAllOn');
-    }
-
-    return this.i18n.t('channelsOffSummary', disabledChannels.join(', '));
-  }
-
   getStatusSummaryLine() {
     const stats = this.getCacheStats() || { hits: 0, misses: 0 };
     const totalTranslated = (stats.hits || 0) + (stats.misses || 0);
@@ -239,8 +240,7 @@ module.exports = class Translator {
       'welcomeStatusMessage',
       this.mod.settings.sendLang,
       stats.hits || 0,
-      totalTranslated,
-      this.getReceiveChannelsSummary()
+      totalTranslated
     );
   }
 
@@ -269,6 +269,10 @@ module.exports = class Translator {
 
   // Destructor - Called when module is unloaded
   destructor() {
+    this.settingsPersistence.restore();
+    this.gui.destructor();
+    this.commandHandler.destructor();
+    this.settingsService.destructor();
     this.chatHooks.dispose();
     // Save cache to file before unloading
     if (defaultCacheManager.modified) {

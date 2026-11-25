@@ -72,7 +72,7 @@ class I18nManager {
     this.currentLanguage = lang;
     this.mod.settings.interfaceLanguage = lang;
     try {
-      await this.mod.saveSettings();
+      if (await this.mod.saveSettings() === false) throw new Error('Settings save failed');
       return true;
     } catch (e) {
       this.currentLanguage = previousLanguage;
@@ -88,6 +88,10 @@ class I18nManager {
    */
   getLanguage() {
     return this.currentLanguage;
+  }
+
+  getMessages() {
+    return { ...baseMessages, ...(loadedLanguages[this.currentLanguage] || {}) };
   }
 
   /**

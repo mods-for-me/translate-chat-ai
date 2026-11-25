@@ -97,7 +97,7 @@ function createMessages(options) {
 }
 
 // Bilibili shares this request protocol and applies its fixed parameters last.
-async function translateChat(options, fixedParams = {}, parseContent = value => value) {
+async function translateChat(options, fixedParams = {}, parseContent = value => value, userAgent = CHROME_USER_AGENT) {
     const { endpoint, model, logApiPayload = () => {} } = options;
     const control = ensureControl(options.control);
     if (!endpoint || !endpoint.url) throw new Error('Endpoint URL not configured');
@@ -124,7 +124,7 @@ async function translateChat(options, fixedParams = {}, parseContent = value => 
             headers: {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${endpoint.key}`,
-                'User-Agent': CHROME_USER_AGENT
+                'User-Agent': userAgent
             },
             body: JSON.stringify(requestBody)
         }, getRemainingTime(control), async response => {

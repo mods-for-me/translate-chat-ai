@@ -17,6 +17,7 @@ const {
     TRANSLATION_TASK_TIMEOUT_MS, TRANSLATION_TASK_TIMEOUT_CODE,
     assertActiveControl, isCancelledError, getRemainingTime, runWithTimeout
 } = require('../utils/request-timeout');
+const TRANSLATION_TEST_TIMEOUT_MS = 30000;
 const { normalizeLanguageCode, isChineseLanguageCode } = require('../utils/language-codes');
 const ai = require('./engine/ai-engine');
 const google = require('./engine/google');
@@ -553,6 +554,79 @@ class TranslationService {
     }
 
     /**
+     * Run a lightweight live translation probe without using cache or mutating runtime state.
+     * @param {Object} options
+     * @returns {Promise<{success: boolean, endpoint: string, model: string, latencyMs: number, sourceText: string, translatedText: string, sourceLang: string, targetLang: string}>}
+     */
+    async testEndpoint({ endpointName, model = '', direction = 'receive', targetLang = '', control = null } = {}) {
+        const normalizedDirection = ['send', 'fallback'].includes(direction) ? direction : 'receive';
+        const normalizedName = typeof endpointName === 'string' ? endpointName.trim() : '';
+        if (!normalizedName) throw new Error('Endpoint name is required');
+        const isGoogle = normalizedName.toLowerCase() === 'google';
+        let endpointInfo;
+        if (isGoogle) {
+            if (typeof model === 'string' && model.trim()) throw new Error('Builtin endpoint does not use models');
+            endpointInfo = { endpoint: null, model: '', isGoogle: true };
+        } else {
+            const endpoint = this.endpointManager.getEndpoint(normalizedName);
+            if (!endpoint) throw new Error(`Endpoint '${normalizedName}' not found`);
+            const supportsModels = this.endpointManager.supportsModels(endpoint);
+            const requestedModel = typeof model === 'string' ? model.trim() : '';
+            if (!supportsModels) {
+                if (requestedModel) throw new Error('Builtin endpoint does not use models');
+                endpointInfo = { endpoint, model: '', isGoogle: false };
+            } else {
+                if (endpoint.builtin && requestedModel && !endpoint.models.includes(requestedModel)) {
+                    throw new Error(`Model '${requestedModel}' not found`);
+                }
+                const resolvedModel = requestedModel || endpoint.models?.[0] || '';
+                if (!resolvedModel) {
+                    const error = new Error('Model not specified');
+                    error.code = 'MODEL_REQUIRED';
+                    throw error;
+                }
+                endpointInfo = { endpoint, model: resolvedModel, isGoogle: false };
+            }
+        }
+
+        let normalizedTarget = normalizeLanguageCode(typeof targetLang === 'string' ? targetLang.trim() : '');
+        if (!normalizedTarget || normalizedTarget === 'auto' || !AVAILABLE_LANGUAGES.includes(normalizedTarget)) {
+            normalizedTarget = 'en';
+        }
+        const probe = normalizedTarget === 'en'
+            ? { text: '你好', sourceLang: 'zh-Hans', targetLang: 'en' }
+            : { text: 'Hello', sourceLang: 'en', targetLang: normalizedTarget };
+
+        const start = Date.now();
+        const result = await runWithTimeout(
+            childControl => this._translateWithEndpointInfo(
+                probe.text,
+                probe.targetLang,
+                probe.sourceLang,
+                endpointInfo,
+                {},
+                normalizedDirection,
+                childControl,
+                this.thinkingConfig
+            ),
+            TRANSLATION_TEST_TIMEOUT_MS,
+            control
+        );
+        const translatedText = typeof result?.text === 'string' ? result.text.trim() : '';
+        if (!translatedText) throw new Error('Invalid translation response');
+        return {
+            success: true,
+            endpoint: isGoogle ? 'google' : endpointInfo.endpoint.name,
+            model: endpointInfo.model || '',
+            latencyMs: Math.max(0, Date.now() - start),
+            sourceText: probe.text,
+            translatedText,
+            sourceLang: probe.sourceLang,
+            targetLang: probe.targetLang
+        };
+    }
+
+    /**
      * Get cache statistics
      * @returns {Object}
      */
@@ -561,4 +635,4 @@ class TranslationService {
     }
 }
 
-module.exports = { TranslationService, AVAILABLE_LANGUAGES, getEngine, listBuiltinEngines, getProviderId };
+module.exports = { TranslationService, AVAILABLE_LANGUAGES, TRANSLATION_TEST_TIMEOUT_MS, getEngine, listBuiltinEngines, getProviderId };
