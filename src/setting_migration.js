@@ -1,6 +1,7 @@
 'use strict';
 
 const { normalizeLanguageCode } = require('./utils/language-codes');
+const { DEFAULT_THINKING_CONFIG } = require('./core/reasoning/reasoning-controller');
 
 const DefaultSettings = {
   enabled: true,
@@ -30,11 +31,7 @@ const DefaultSettings = {
     model: ''
   },
 
-  thinking: {
-    receiveMode: 'off',
-    sendMode: 'off',
-    fallbackMode: 'off'
-  },
+  thinking: { ...DEFAULT_THINKING_CONFIG },
 
   cache: {
     maxSize: 20000,

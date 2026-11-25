@@ -5,6 +5,7 @@ const {
     assertActiveControl, getRemainingTime
 } = require('../../utils/request-timeout');
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
+const { applyThinkingControl, DEFAULT_THINKING_MODE } = require('../reasoning/reasoning-controller');
 
 const AI_PROMPT = `As a veteran TERA player with extensive experience on the RU, EU, NA, KR, JP and TW servers, you are acting as a translation plugin assistant.
 Your task is to translate real-time in-game chat messages according to the following rules:
@@ -71,21 +72,15 @@ Translation:`;
     return prompt;
 }
 
-function getThinkingParams(model, direction = 'receive', thinkingConfig = {}) {
-    const normalizedDirection = ['send', 'fallback'].includes(direction) ? direction : 'receive';
-    const configKey = normalizedDirection === 'send'
-        ? 'sendMode'
-        : (normalizedDirection === 'fallback' ? 'fallbackMode' : 'receiveMode');
-    const mode = thinkingConfig[configKey] || 'off';
-    const isDeepSeekV4Model = String(model || '').toLowerCase().includes('deepseek-v4');
-
-    if (mode !== 'off' || !isDeepSeekV4Model) {
-        return {};
+function parseAIContent(value) {
+    if (Array.isArray(value)) {
+        value = value.filter(part => part?.type === 'text' && typeof part.text === 'string')
+            .map(part => part.text).join('');
     }
-
-    return {
-        thinking: { type: 'disabled' }
-    };
+    if (typeof value !== 'string') return value;
+    const content = value.replace(/<(think|thought)(?=[\s/>])[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+    // An unfinished or malformed thinking block cannot be used as a translation.
+    return /<\/?(?:think|thought)(?=[\s/>]|$)/i.test(content) ? '' : content;
 }
 
 function createMessages(options) {
@@ -97,7 +92,7 @@ function createMessages(options) {
 }
 
 // Bilibili shares this request protocol and applies its fixed parameters last.
-async function translateChat(options, fixedParams = {}, parseContent = value => value, userAgent = CHROME_USER_AGENT) {
+async function translateChat(options, fixedParams = {}, parseContent = parseAIContent, userAgent = CHROME_USER_AGENT) {
     const { endpoint, model, logApiPayload = () => {} } = options;
     const control = ensureControl(options.control);
     if (!endpoint || !endpoint.url) throw new Error('Endpoint URL not configured');
@@ -105,15 +100,18 @@ async function translateChat(options, fixedParams = {}, parseContent = value => 
     if (!model) throw new Error('Model not specified');
 
     const messages = options.messages === undefined ? createMessages(options) : options.messages;
-    const thinkingParams = options.thinkingParams === undefined
-        ? getThinkingParams(model, options.direction, options.thinkingConfig)
-        : options.thinkingParams;
-    const requestBody = {
+    const baseBody = {
         model,
         messages,
         temperature: 1,
-        ...endpoint.extraParams,
-        ...thinkingParams,
+        ...endpoint.extraParams
+    };
+    const direction = ['send', 'fallback'].includes(options.direction) ? options.direction : 'receive';
+    const mode = options.thinkingConfig?.[`${direction}Mode`] || DEFAULT_THINKING_MODE;
+    const requestBody = {
+        ...(options.thinkingParams === undefined
+            ? applyThinkingControl(baseBody, { endpoint, model, mode })
+            : { ...baseBody, ...options.thinkingParams }),
         ...fixedParams
     };
     logApiPayload('Request', { model, body: requestBody });

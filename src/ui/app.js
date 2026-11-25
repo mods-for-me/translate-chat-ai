@@ -64,7 +64,6 @@ const NUMBER_PRESETS = {
 };
 const titleCase = value => value[0].toUpperCase() + value.slice(1);
 const parseModels = text => [...new Set(text.split(/[\n,]/).map(value => value.trim()).filter(Boolean))];
-const usesThinking = model => typeof model === 'string' && /deepseek-v4/i.test(model);
 const formatMessage = (message, args) => message.replace(/\{(\d+)\}/g, (match, index) => args[index] === undefined ? match : String(args[index]));
 const testKeyForModel = (endpointName, model) => `model:${endpointName}:${model}`;
 const testKeyForEndpoint = endpointName => `endpoint:${endpointName}`;
@@ -860,6 +859,7 @@ class SettingsUI {
     for (const direction of DIRECTIONS) {
       const config = this.state.directions?.[direction] || {};
       const endpoint = this.state.endpoints.find(item => item.name === config.endpoint);
+      const thinkingControl = config.thinkingControl;
       const section = this.node('div', 'direction');
       section.dataset.direction = direction;
 
@@ -916,7 +916,7 @@ class SettingsUI {
 
       section.append(header, controls);
 
-      if (usesThinking(config.model)) {
+      if (thinkingControl?.matched) {
         const row = this.node('div', 'thinking-row');
         const key = `thinking${titleCase(direction)}Mode`;
         const label = this.text('label', 'thinkingLabel');
@@ -924,12 +924,15 @@ class SettingsUI {
         const select = this.node('select');
         select.id = `setting-${key}`;
         select.setAttribute('aria-describedby', error.id);
-        for (const value of ['off', 'default']) this.option(select, value, this.t(`thinkingMode_${value}`));
-        select.value = this.state.settings[key];
-        select.disabled = this.busy.has(`setting:${key}`);
+        for (const value of thinkingControl.options) {
+          this.option(select, value, ['default', 'off', 'on'].includes(value) ? this.t(`thinkingMode_${value}`) : value);
+        }
+        select.value = thinkingControl.effectiveMode;
+        select.disabled = this.busy.has(`setting:${key}`) || thinkingControl.options.length <= 1;
         select.addEventListener('change', () => this.perform(`setting:${key}`, 'settings:set', { key, value: select.value }, error));
         row.append(label, this.wrapSelect(select, `thinking:${direction}`));
         section.append(row, this.text('p', 'uiThinkingDefaultNote', 'note'));
+        if (thinkingControl.note) section.append(this.text('p', thinkingControl.note, 'note'));
       }
 
       const footer = this.node('div', 'direction-footer');
@@ -961,7 +964,7 @@ class SettingsUI {
 
       if (this.directionErrors?.[direction]) error.textContent = this.directionErrors[direction];
       const thinkingError = this.settingErrors.get(`thinking${titleCase(direction)}Mode`);
-      if (usesThinking(config.model) && thinkingError) error.textContent = thinkingError;
+      if (thinkingControl?.matched && thinkingError) error.textContent = thinkingError;
       section.append(error);
       container.append(section);
     }
@@ -1848,5 +1851,5 @@ class SettingsUI {
   }
 }
 
-module.exports = { SettingsUI, formatMessage, usesThinking, parseModels, PROVIDER_PRESETS, NUMBER_PRESETS };
+module.exports = { SettingsUI, formatMessage, parseModels, PROVIDER_PRESETS, NUMBER_PRESETS };
 if (typeof document !== 'undefined') new SettingsUI(document, ipcRenderer);

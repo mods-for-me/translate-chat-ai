@@ -181,7 +181,9 @@ The longer the source text and translated text, the more input and output tokens
 >
 > DeepSeek V4 enables thinking by default. Thinking may improve translation quality, but it generates reasoning tokens and increases both cost and latency. Disabling thinking lowers cost and latency, usually returning the translation in about 1 second.
 >
-> Use the **Thinking** selector in each receive, send or fallback card to choose **Off** or **Default**. Automatic control currently applies only to models whose names contain `deepseek-v4`: **Off** disables thinking, while **Default** retains the interface's own parameters and provider defaults. Built-in Bilibili keeps thinking disabled.
+> The **Thinking** selector in each receive, send or fallback card shows the matched model's supported controls: **Default**, **Off** when available, and **On** or the official effort levels. **Default** adds no thinking parameters. New settings use Default; existing selections are preserved. A saved level that the current model cannot use temporarily follows Default, without deleting the saved selection. Unknown models hide the selector. Built-in Bilibili Index keeps its own fixed thinking settings.
+>
+> Model names, supported options, request fields, interface differences and official sources are maintained manually in [reasoning-capabilities.json](src/core/reasoning/reasoning-capabilities.json); [reasoning-controller.js](src/core/reasoning/reasoning-controller.js) applies the same rules to the settings page and requests. The table covers Claude, Gemini, GPT, DeepSeek, GLM, Qwen, Kimi, Tencent HY, MiMo and Mistral. It does not invent budget presets or apply native Claude Messages parameters to Chat Completions. Known official interfaces and OpenRouter use their documented mappings; other gateways must forward the corresponding fields for controls to work. See the [thinking controller maintenance guide](docs/REASONING-CONTROL-UPDATE.md) when adding models or changing rules.
 
 **Configuration Example:**
 

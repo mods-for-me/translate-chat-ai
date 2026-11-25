@@ -180,7 +180,9 @@ TERA 聊天翻译插件。支持 Google 翻译（默认）、B 站、微软、La
 >
 > DeepSeek V4 默认开启思考。开启模型思考时，翻译效果可能会更好，但会产生 reasoning tokens，翻译费用和耗时都会增加。关闭模型思考时，费用和耗时更低，1秒内返回译文。
 >
-> 在接收、发送、备用卡片中使用 **思考** 选择框，分别选择 **关闭** 或 **默认**。当前自动控制仅适用于名称包含 `deepseek-v4` 的模型：**关闭**会关闭思考，**默认**保留接口额外参数和服务商默认行为。内置 B 站接口保持关闭思考。
+> 接收、发送、备用卡片中的 **思考** 选择框按匹配到的型号显示选项：**默认**、支持时的 **关闭**，以及 **开启** 或官方思考档位。**默认**不添加思考参数。新配置使用默认，已有选择保留；换型号后保存的档位不适用时，暂时按默认执行，不删除原选择。未知型号隐藏思考控件。内置 B 站 Index 继续使用自己的固定思考设置。
+>
+> 型号、选项、请求字段、接口差异和官方来源都在 [reasoning-capabilities.json](src/core/reasoning/reasoning-capabilities.json) 中手工维护；[reasoning-controller.js](src/core/reasoning/reasoning-controller.js) 让设置页和实际请求使用同一套规则。能力表覆盖 Claude、Gemini、GPT、DeepSeek、GLM、Qwen、Kimi、腾讯 HY、MiMo、Mistral，不添加预算预设，也不把 Claude 原生 Messages 参数直接套进 Chat 请求。已知官方接口和 OpenRouter 使用各自的文档映射，其他中转需要透传对应字段，控制才会生效。新增型号和调整规则请参阅 [思考控制器维护说明](docs/REASONING-CONTROL-UPDATE.md)。
 
 **配置示例：**
 

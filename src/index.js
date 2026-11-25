@@ -17,6 +17,7 @@ const { defaultCacheManager } = require('./managers/cache-manager');
 const { ContextManager } = require('./managers/context-manager');
 const { normalizeLanguageCode } = require('./utils/language-codes');
 const { installSettingsPersistence } = require('./utils/settings-persistence');
+const { DEFAULT_THINKING_CONFIG } = require('./core/reasoning/reasoning-controller');
 
 module.exports = class Translator {
   constructor(mod) {
@@ -29,9 +30,7 @@ module.exports = class Translator {
       this.translationService = new TranslationService(this.endpointManager, this.i18n);
       this.translationService.setApiLogLogger(message => this.mod.log(message));
       this.mod.settings.thinking = {
-        receiveMode: 'off',
-        sendMode: 'off',
-        fallbackMode: 'off',
+        ...DEFAULT_THINKING_CONFIG,
         ...(this.mod.settings.thinking || {})
       };
       this.translationService.setThinkingConfig(this.mod.settings.thinking);
@@ -180,9 +179,7 @@ module.exports = class Translator {
 
   getThinkingConfig() {
     return {
-      receiveMode: 'off',
-      sendMode: 'off',
-      fallbackMode: 'off',
+      ...DEFAULT_THINKING_CONFIG,
       ...(this.mod.settings.thinking || {})
     };
   }

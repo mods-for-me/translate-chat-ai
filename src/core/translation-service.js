@@ -19,6 +19,7 @@ const {
 } = require('../utils/request-timeout');
 const TRANSLATION_TEST_TIMEOUT_MS = 30000;
 const { normalizeLanguageCode, isChineseLanguageCode } = require('../utils/language-codes');
+const { DEFAULT_THINKING_CONFIG } = require('./reasoning/reasoning-controller');
 const ai = require('./engine/ai-engine');
 const google = require('./engine/google');
 const builtinEngines = [
@@ -73,11 +74,7 @@ class TranslationService {
         this.i18n = i18n;
         this.cacheManager = defaultCacheManager;
         this._detectLanguage = detectLanguage;
-        this.thinkingConfig = {
-            receiveMode: 'off',
-            sendMode: 'off',
-            fallbackMode: 'off'
-        };
+        this.thinkingConfig = { ...DEFAULT_THINKING_CONFIG };
         this.apiLogEnabled = false;
         this.apiLogLogger = null;
 

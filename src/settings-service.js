@@ -5,6 +5,7 @@ const { AVAILABLE_LANGUAGES } = require('./core/translation-service');
 const { SUPPORTED_INTERFACE_LANGUAGES, baseMessages } = require('./managers/i18n-manager');
 const { normalizeLanguageCode } = require('./utils/language-codes');
 const { handleTranslationError } = require('./utils/error-handler');
+const { getThinkingCapability, DEFAULT_THINKING_MODE } = require('./core/reasoning/reasoning-controller');
 
 const DONATION_ADDRESS = '0x2548cf7cE5d6336D7160C336Ed3F5b2247aE25e6';
 const DIRECTIONS = ['receive', 'send', 'fallback'];
@@ -31,7 +32,7 @@ const SETTINGS_SCHEMA = {
 };
 for (const direction of DIRECTIONS) {
   const title = direction[0].toUpperCase() + direction.slice(1);
-  SETTINGS_SCHEMA[`thinking${title}Mode`] = { path: `thinking.${direction}Mode`, type: 'thinking', default: 'off', validate: value => ['off', 'default'].includes(value), error: () => 'thinkingModeInvalid' };
+  SETTINGS_SCHEMA[`thinking${title}Mode`] = { path: `thinking.${direction}Mode`, type: 'thinking', default: DEFAULT_THINKING_MODE, error: () => 'thinkingModeInvalid' };
   if (direction !== 'fallback') {
     SETTINGS_SCHEMA[`context${title}MaxMessages`] = { path: `context.${direction}MaxMessages`, type: 'context', default: 0, validate: value => value === -1 || (Number.isInteger(value) && value >= 0 && value <= 100), error: () => 'contextSizeRange' };
   }
@@ -86,7 +87,8 @@ class SettingsService extends EventEmitter {
         endpoint: endpointName, model: config.model || '',
         displayName: endpoint ? (config.model ? `${endpoint.displayName}: ${config.model}` : endpoint.displayName) : config.endpoint,
         valid: !!endpoint, builtin: endpoint?.builtin || false,
-        supportsModels: endpoint?.supportsModels || false, isGoogle: config.endpoint === 'google'
+        supportsModels: endpoint?.supportsModels || false, isGoogle: config.endpoint === 'google',
+        thinkingControl: getThinkingCapability({ endpoint, model: config.model || '', mode: settings[`thinking${title}Mode`] })
       };
       for (const key of ['errorType', 'usedFallback', 'primaryModel', 'primaryErrorType', 'fallbackModel', 'fallbackErrorType']) {
         if (typeof runtime[key] === 'string' || typeof runtime[key] === 'boolean') directions[direction][key] = runtime[key];
@@ -305,6 +307,15 @@ class SettingsService extends EventEmitter {
     const schema = SETTINGS_SCHEMA[key];
     const value = this._parseSetting(input, schema);
     if (schema.validate && !schema.validate(value)) this._invalid(schema.error(value), input);
+    if (schema.type === 'thinking') {
+      const direction = schema.path.split('.')[1].replace(/Mode$/, '');
+      const title = direction[0].toUpperCase() + direction.slice(1);
+      const config = this.translator[`get${title}Config`]();
+      const selected = this.endpointManager.getEndpoint(config.endpoint);
+      const endpoint = selected && { url: selected.url, builtin: selected.builtin === true, providerId: selected.builtin === true ? selected.providerId : 'ai' };
+      const capability = getThinkingCapability({ endpoint, model: config.model || '', mode: value });
+      if (value !== DEFAULT_THINKING_MODE && !capability.options.includes(value)) this._invalid(schema.error(), input);
+    }
     const effectiveValue = schema.normalize ? schema.normalize(value) : value;
     const contextDirection = schema.type === 'context' ? (key === 'contextSendMaxMessages' ? 'send' : 'receive') : null;
     const contextEndpoint = contextDirection ? this.endpointManager[`${contextDirection}Config`].endpoint : null;
