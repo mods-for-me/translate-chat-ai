@@ -33,10 +33,6 @@ function buildTranslationPrompt(text, targetLang, sourceLang, contextOptions = {
             prompt += `[Plugin user: ${contextOptions.myName}]\n`;
         }
 
-        if (contextOptions.channelName) {
-            prompt += `[Channel: ${contextOptions.channelName}]\n`;
-        }
-
         prompt += '[Recent Chat History]\n';
 
         if (contextHistory.length > 0) {

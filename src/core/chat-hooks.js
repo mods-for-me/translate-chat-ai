@@ -14,7 +14,10 @@
 const { normalize } = require('../utils/normalize');
 const { ChatQueueManager } = require('../managers/chat-queue-manager');
 const { handleTranslationError } = require('../utils/error-handler');
-const { assertActiveControl, createCancelledError, TRANSLATION_TASK_TIMEOUT_CODE } = require('../utils/request-timeout');
+const { assertActiveControl, createCancelledError, isCancelledError, TRANSLATION_TASK_TIMEOUT_CODE } = require('../utils/request-timeout');
+
+const PRIVATE_CHANNEL_OFFSET = 11;
+const TOOLBOX_PRIVATE_CHANNEL_INDEX = 7;
 
 /**
  * Normalize text for NA region
@@ -113,6 +116,7 @@ class ChatHooks {
         this.disposed = false;
         this.disposing = false;
         this.privateChannels = new Map();
+        this.privateChannelRevisions = new Map();
         this.queueManager = new ChatQueueManager({
             ...queueOptions,
             onError: error => this.mod.error('Chat queue callback failed:', error)
@@ -122,6 +126,7 @@ class ChatHooks {
             this.queueManager.cancelAll(createCancelledError('Left game'));
             this.queueManager.clearEchoWaits({ release: false });
             this.privateChannels.clear();
+            this.privateChannelRevisions.clear();
             if (this.contextManager) this.contextManager.clearAll();
         };
     }
@@ -154,6 +159,7 @@ class ChatHooks {
             this.disposed = true;
             this.sessionId++;
             this.privateChannels.clear();
+            this.privateChannelRevisions.clear();
             try {
                 if (this.mod.game.removeListener) this.mod.game.removeListener('leave_game', this.onLeaveGame);
             } finally {
@@ -170,17 +176,31 @@ class ChatHooks {
 
     _setupPrivateChannelHooks() {
         this.mod.hook('S_JOIN_PRIVATE_CHANNEL', 2, { filter: { fake: false } }, event => {
-            if (this.disposed || !Number.isInteger(event.index) || event.index < 0 || event.index > 7 ||
+            if (this.disposed || !Number.isInteger(event.index) || event.index < 0 || event.index >= TOOLBOX_PRIVATE_CHANNEL_INDEX ||
                 !Number.isInteger(event.channelId)) return;
-            this.privateChannels.set(event.index, event.channelId >>> 0);
+            this._setPrivateChannel(event.index, event.channelId >>> 0);
         });
         this.mod.hook('S_LEAVE_PRIVATE_CHANNEL', 2, { filter: { fake: false } }, event => {
             if (this.disposed || !Number.isInteger(event.channelId)) return;
             const channelId = event.channelId >>> 0;
             for (const [index, current] of this.privateChannels) {
-                if (current === channelId) this.privateChannels.delete(index);
+                if (current === channelId) this._setPrivateChannel(index, undefined);
             }
         });
+    }
+
+    _setPrivateChannel(slot, channelId) {
+        if (this.privateChannels.get(slot) === channelId) return;
+        if (channelId === undefined) this.privateChannels.delete(slot);
+        else this.privateChannels.set(slot, channelId);
+        this.privateChannelRevisions.set(slot, (this.privateChannelRevisions.get(slot) || 0) + 1);
+        const cancelled = this.queueManager.cancelWhere(
+            (direction, _channelKey, task) => direction === 'send' && !this._isTaskPrivateChannelActive(task),
+            createCancelledError('Private channel changed')
+        );
+        if (cancelled.send) {
+            this.mod.command.message(this.i18n.t('translationQueueCancelled', cancelled.send));
+        }
     }
 
     /**
@@ -221,6 +241,7 @@ class ChatHooks {
     _setupOutgoingHooks() {
         const handler = (packet, version, event) => {
             if (this.disposed || this.disposing || !this.mod.settings.enabled || !this.mod.settings.sendMode) return;
+            if (packet === 'C_CHAT' && event.channel === PRIVATE_CHANNEL_OFFSET + TOOLBOX_PRIVATE_CHANNEL_INDEX) return;
 
             // Check if message contains game special link tags
             if (event.message.includes('ChatLinkAction') || event.message.includes('chatLinkAction')) {
@@ -261,6 +282,9 @@ class ChatHooks {
     }
 
     _getChannelKey(packet, event) {
+        if (packet === 'S_PRIVATE_CHAT' && Number.isInteger(event?.channel)) return `private_${event.channel >>> 0}`;
+        const slot = this._getPrivateChannelSlot(packet, event);
+        if (slot !== null && this.privateChannels.has(slot)) return `private_${this.privateChannels.get(slot)}`;
         if (this.contextManager) return this.contextManager.getChannelKey(packet, event);
         if (packet === 'S_WHISPER') return `whisper_${event?.name || 'unknown'}`;
         if (packet === 'C_WHISPER') return `whisper_${event?.target || 'unknown'}`;
@@ -268,7 +292,13 @@ class ChatHooks {
         return `chat_${event?.channel ?? 0}`;
     }
 
-    _getEchoRoute(packet, event, sessionId) {
+    _getPrivateChannelSlot(packet, event) {
+        if (packet !== 'C_CHAT' || !Number.isInteger(event?.channel)) return null;
+        const slot = event.channel - PRIVATE_CHANNEL_OFFSET;
+        return slot >= 0 && slot < TOOLBOX_PRIVATE_CHANNEL_INDEX ? slot : null;
+    }
+
+    _getEchoRoute(packet, event, sessionId, privateChannel = null) {
         let object;
         if (packet === 'C_WHISPER' || packet === 'S_WHISPER') {
             object = packet === 'C_WHISPER' ? event.target : event.recipient;
@@ -279,9 +309,9 @@ class ChatHooks {
             if (!Number.isInteger(event.channel)) return null;
             object = event.channel >>> 0;
             if (packet === 'C_CHAT') {
-                if (object >= 11 && object <= 18) {
-                    object = this.privateChannels.get(object - 11);
-                    if (object === undefined) return null;
+                if (object >= PRIVATE_CHANNEL_OFFSET && object <= PRIVATE_CHANNEL_OFFSET + TOOLBOX_PRIVATE_CHANNEL_INDEX) {
+                    object = privateChannel ? privateChannel.channelId : this.privateChannels.get(object - PRIVATE_CHANNEL_OFFSET);
+                    if (object === undefined || object === null) return null;
                     packet = 'S_PRIVATE_CHAT';
                 } else {
                     packet = 'S_CHAT';
@@ -291,22 +321,6 @@ class ChatHooks {
             return null;
         }
         return JSON.stringify([sessionId, packet, object]);
-    }
-
-    _getChannelName(packet, event) {
-        if (packet === 'S_WHISPER' || packet === 'C_WHISPER') return 'Whisper';
-        if (packet === 'S_PRIVATE_CHAT') return 'Private';
-
-        const channelNames = {
-            0: 'General',
-            1: 'Party',
-            2: 'Guild',
-            4: 'Trade',
-            32: 'Team',
-            27: 'Global'
-        };
-
-        return channelNames[event?.channel] || null;
     }
 
     _getContextHistory(channelKey, direction) {
@@ -336,7 +350,7 @@ class ChatHooks {
             const task = this._createTask(event, packet, version, 'receive', sanitized);
             task.contextOptions = this._createContextOptions(task);
             if (this._isContextEnabled()) {
-                this.contextManager.addMessage(task.channelKey, task.senderName, sanitized, false);
+                this.contextManager.addMessage(task.contextKey, task.senderName, sanitized, false);
             }
             return this.queueManager.enqueue('receive', task.channelKey, task) === true ? false : undefined;
         } catch (error) {
@@ -360,9 +374,18 @@ class ChatHooks {
     }
 
     _createTask(event, packet, version, direction, sanitized, direct = false) {
+        const slot = this._getPrivateChannelSlot(packet, event);
+        const privateChannel = slot === null ? null : Object.freeze({
+            slot,
+            channelId: this.privateChannels.get(slot) ?? null,
+            revision: this.privateChannelRevisions.get(slot) || 0
+        });
+        const channelKey = this._getChannelKey(packet, event);
         const task = {
             event: { ...event }, packet, version, direction, sanitized, direct,
-            channelKey: this._getChannelKey(packet, event),
+            channelKey,
+            contextKey: privateChannel && privateChannel.channelId === null ? null : channelKey,
+            privateChannel,
             sessionId: this.sessionId,
             senderName: direction === 'send' ? (this.mod.game.me.name || 'Me') : (event.name || event.authorName || 'Unknown'),
             myName: this.mod.game.me.name || null,
@@ -388,7 +411,13 @@ class ChatHooks {
 
     _canProcess(task) {
         return this._isTaskSessionActive(task) && !this.disposing && this.mod.settings.enabled &&
-            (task.direction !== 'send' || this.mod.settings.sendMode);
+            (task.direction !== 'send' || this.mod.settings.sendMode) && this._isTaskPrivateChannelActive(task);
+    }
+
+    _isTaskPrivateChannelActive(task) {
+        const channel = task.privateChannel;
+        return !channel || ((this.privateChannels.get(channel.slot) ?? null) === channel.channelId &&
+            (this.privateChannelRevisions.get(channel.slot) || 0) === channel.revision);
     }
 
     _isTaskSessionActive(task) {
@@ -397,11 +426,10 @@ class ChatHooks {
 
     _createContextOptions(task) {
         return {
-            contextHistory: this._getContextHistory(task.channelKey, task.direction).map(entry => ({ ...entry })),
+            contextHistory: this._getContextHistory(task.contextKey, task.direction).map(entry => ({ ...entry })),
             includeContext: this._isContextPromptEnabled(task.direction),
             senderName: task.senderName,
             myName: task.myName,
-            channelName: this._getChannelName(task.packet, task.event),
             direction: task.direction
         };
     }
@@ -472,7 +500,7 @@ class ChatHooks {
                 }
             }
         };
-        const routeKey = this._getEchoRoute(task.packet, outgoing, task.sessionId);
+        const routeKey = this._getEchoRoute(task.packet, outgoing, task.sessionId, task.privateChannel);
         let echoWait = null;
         try {
             if (routeKey) {
@@ -485,7 +513,13 @@ class ChatHooks {
             this._sendPacket(task, outgoing);
         } catch (error) {
             if (echoWait !== null) this.queueManager.cancelEchoWait(echoWait);
-            if (this._isTaskSessionActive(task)) this._reportFailure(task, error);
+            if (this._isTaskSessionActive(task)) {
+                if (isCancelledError(error) && !this._isTaskPrivateChannelActive(task)) {
+                    this.mod.command.message(this.i18n.t('translationQueueCancelled', 1));
+                } else {
+                    this._reportFailure(task, error);
+                }
+            }
             return;
         }
         if (!this._isTaskSessionActive(task)) {
@@ -494,7 +528,7 @@ class ChatHooks {
         }
         try {
             if (!this.disposing && this._isContextEnabled() && task.sanitized) {
-                this.contextManager.addMessage(task.channelKey, task.senderName, sameText ? task.sanitized : result.text, true,
+                this.contextManager.addMessage(task.contextKey, task.senderName, sameText ? task.sanitized : result.text, true,
                     sameText ? null : task.sanitized);
             }
         } finally {
@@ -504,6 +538,7 @@ class ChatHooks {
     }
 
     _sendPacket(task, event) {
+        if (!this._isTaskPrivateChannelActive(task)) throw createCancelledError('Private channel changed');
         if (this.mod.send(task.packet, task.version, event) === false) {
             const error = new Error('Chat message could not be delivered');
             error.code = 'CHAT_MESSAGE_DELIVERY_FAILED';
