@@ -28,7 +28,10 @@ module.exports = class Translator {
       this.i18n = new I18nManager(mod);
       this.endpointManager = new EndpointManager(mod);
       this.translationService = new TranslationService(this.endpointManager, this.i18n);
-      this.translationService.setApiLogLogger(message => this.mod.log(message));
+      // Toolbox renders log markup; API bodies must remain literal text.
+      this.translationService.setApiLogLogger(message => this.mod.log(
+        message.replace(/[&<>]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[character]))
+      ));
       this.mod.settings.thinking = {
         ...DEFAULT_THINKING_CONFIG,
         ...(this.mod.settings.thinking || {})

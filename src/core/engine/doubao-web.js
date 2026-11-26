@@ -5,7 +5,7 @@ const { randomBytes, randomUUID } = require('crypto');
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
 const {
     requestWithTimeout, CHROME_USER_AGENT, ensureControl, readErrorJSON, httpError,
-    assertActiveControl, getRemainingTime
+    assertActiveControl, getRemainingTime, createApiLogger, reportApiFailure, readJSONResponse
 } = require('../../utils/request-timeout');
 const { responseError, unsupportedTarget, translationText } = require('../../utils/error-handler');
 
@@ -107,7 +107,7 @@ function streamError(body) {
     return responseError('Doubao', body, status);
 }
 
-async function readStream(body, control) {
+async function readStream(body, control, log) {
     if (!body || typeof body[Symbol.asyncIterator] !== 'function' || typeof body.destroy !== 'function') {
         throw new Error('Invalid Doubao stream response');
     }
@@ -115,6 +115,7 @@ async function readStream(body, control) {
     let buffer = '';
     let total = 0;
     let result = '';
+    let pendingText = '';
 
     const consumeEvent = block => {
         assertActiveControl(control);
@@ -129,13 +130,30 @@ async function readStream(body, control) {
             if (field === 'data') data.push(value);
         }
         const payload = data.join('\n');
-        if (!event && !data.length) return false;
+        if (!event && !data.length) {
+            log('Response', { event: null, rawEvent: block });
+            return false;
+        }
         if (event === 'done') {
-            if (payload !== '' || !result.trim()) throw new Error('Invalid Doubao stream completion');
+            const valid = payload === '' && !!result.trim();
+            log(valid ? 'Response' : 'Error Response', valid
+                ? { event, data: payload }
+                : { event, rawEvent: block });
+            if (!valid) throw new Error('Invalid Doubao stream completion');
             return true;
         }
-        if (event !== 'json') throw new Error('Invalid Doubao stream event');
-        const snapshot = JSON.parse(payload);
+        if (event !== 'json') {
+            log('Error Response', { event, rawEvent: block });
+            throw new Error('Invalid Doubao stream event');
+        }
+        let snapshot;
+        try {
+            snapshot = JSON.parse(payload);
+        } catch (error) {
+            log('Error Response', { event, rawEvent: block, parseError: 'Invalid JSON' });
+            throw error;
+        }
+        log(snapshot?.code === 0 ? 'Response' : 'Error Response', { event, body: snapshot });
         if (snapshot?.code !== 0) throw streamError(snapshot);
         const items = snapshot?.data?.items;
         if (!Array.isArray(items) || items.length !== 1 || items[0]?.index !== 0 ||
@@ -149,9 +167,11 @@ async function readStream(body, control) {
 
     const consumeText = text => {
         assertActiveControl(control);
+        pendingText = text;
         total += text.length;
         if (total > MAX_STREAM_CHARACTERS) throw new Error('Doubao stream response too large');
         buffer += text;
+        pendingText = '';
         let separator;
         while ((separator = /\r?\n\r?\n/.exec(buffer))) {
             if (separator.index > MAX_EVENT_CHARACTERS) throw new Error('Doubao stream event too large');
@@ -177,6 +197,16 @@ async function readStream(body, control) {
             return translationText(result, 'Doubao');
         }
         throw new Error('Incomplete Doubao stream response');
+    } catch (error) {
+        const reason = control.error || control.signal?.reason || error;
+        let trailingText = '';
+        try { trailingText = decoder.end(); } catch (_) { /* Preserve the original stream error. */ }
+        log('Error Response', {
+            event: 'stream-end', rawFragment: buffer + pendingText + trailingText,
+            reason: String(reason.message || reason).replace(/https?:\/\/[^\s]+/gi, '[URL]'),
+            ...(reason.code ? { code: reason.code } : {})
+        });
+        throw error;
     } finally {
         body.destroy();
     }
@@ -185,46 +215,54 @@ async function readStream(body, control) {
 async function translate(options) {
     const { text, targetLang } = normalizeTranslationOptions(options);
     const control = ensureControl(options.control);
-    if (UNSUPPORTED_TARGETS.has(targetLang)) throw unsupportedTarget('Doubao', targetLang);
-    const session = await createSession(control);
-    assertActiveControl(control);
-    const url = new URL(`${URL_BASE}/samantha/plugin/stream_article_translate`);
-    const query = {
-        aid: '586864', device_platform: 'web', tea_uuid: createNumericId(18),
-        version: '1.38.0', 'use-olympus-account': '1', language: 'zh',
-        browser_language: 'zh-CN', real_aid: '586864', pkg_type: 'release_version',
-        device_id: session.webId, web_id: session.webId, is_new_user: '0',
-        region: 'CN', sys_region: 'CN', samantha_web: '1',
-        version_code: '20800', pc_version: '1.38.0', web_tab_id: randomUUID()
-    };
-    for (const name of Object.keys(query)) url.searchParams.set(name, query[name]);
-    const result = await requestWithTimeout(url.toString(), {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'text/event-stream',
-            'Agw-Js-Conv': 'str',
-            'Cookie': `ttwid=${session.cookie}`,
-            'Origin': URL_BASE,
-            'Referer': `${URL_BASE}/`,
-            'User-Agent': CHROME_USER_AGENT
-        },
-        body: JSON.stringify({
+    const log = createApiLogger(options.logApiPayload, { provider: 'Doubao' });
+    try {
+        if (UNSUPPORTED_TARGETS.has(targetLang)) throw unsupportedTarget('Doubao', targetLang);
+        const session = await createSession(control);
+        assertActiveControl(control);
+        const url = new URL(`${URL_BASE}/samantha/plugin/stream_article_translate`);
+        const query = {
+            aid: '586864', device_platform: 'web', tea_uuid: createNumericId(18),
+            version: '1.38.0', 'use-olympus-account': '1', language: 'zh',
+            browser_language: 'zh-CN', real_aid: '586864', pkg_type: 'release_version',
+            device_id: session.webId, web_id: session.webId, is_new_user: '0',
+            region: 'CN', sys_region: 'CN', samantha_web: '1',
+            version_code: '20800', pc_version: '1.38.0', web_tab_id: randomUUID()
+        };
+        for (const name of Object.keys(query)) url.searchParams.set(name, query[name]);
+        const requestBody = {
             raw_text: [text], target_lang: mapLanguageCode(targetLang),
             translate_service: '1', frontend_source: 1, scene: 2
-        })
-    }, getRemainingTime(control), async response => {
-        assertActiveControl(control);
-        if (!response.ok) throw httpError('Doubao', response, await readErrorJSON(response, control));
-        if ((response.headers?.get?.('content-type') || '').toLowerCase().includes('application/json')) {
-            const body = await response.json();
+        };
+        log('Request', { body: requestBody });
+        const result = await requestWithTimeout(url.toString(), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'text/event-stream',
+                'Agw-Js-Conv': 'str',
+                'Cookie': `ttwid=${session.cookie}`,
+                'Origin': URL_BASE,
+                'Referer': `${URL_BASE}/`,
+                'User-Agent': CHROME_USER_AGENT
+            },
+            body: JSON.stringify(requestBody)
+        }, getRemainingTime(control), async response => {
             assertActiveControl(control);
-            throw streamError(body);
-        }
-        return readStream(response.body, control);
-    }, control);
-    assertActiveControl(control);
-    return result;
+            if (!response.ok) throw httpError('Doubao', response, await readErrorJSON(response, control, log));
+            if ((response.headers?.get?.('content-type') || '').toLowerCase().includes('application/json')) {
+                const body = await readJSONResponse(response, control, log);
+                throw streamError(body);
+            }
+            return readStream(response.body, control, (title, payload) => log(title, {
+                ...payload, status: response.status, statusText: response.statusText || ''
+            }));
+        }, control);
+        assertActiveControl(control);
+        return result;
+    } catch (error) {
+        throw reportApiFailure(log, error, control);
+    }
 }
 
 module.exports = {

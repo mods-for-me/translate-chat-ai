@@ -2,7 +2,7 @@
 
 const { randomUUID } = require('crypto');
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
-const { CHROME_USER_AGENT, ensureControl, requestJSON } = require('../../utils/request-timeout');
+const { CHROME_USER_AGENT, ensureControl, requestJSON, createApiLogger, reportApiFailure } = require('../../utils/request-timeout');
 const { responseError, unsupportedTarget, translationText } = require('../../utils/error-handler');
 
 const URL_BASE = 'https://translate.yandex.net/api/v1/tr.json/translate';
@@ -16,25 +16,32 @@ function mapLanguageCode(language, role = 'target') {
 }
 
 async function translate(options) {
-    const { text, sourceLang, targetLang } = normalizeTranslationOptions(options);
-    const control = ensureControl(options.control);
-    if (UNSUPPORTED_TARGETS.has(targetLang)) throw unsupportedTarget('Yandex', targetLang);
-    const url = new URL(URL_BASE);
-    url.searchParams.set('id', `${randomUUID().replace(/-/g, '')}-0-0`);
-    url.searchParams.set('srv', 'android');
-    url.searchParams.set('target_lang', mapLanguageCode(targetLang));
-    url.searchParams.set('text', text);
-    const source = mapLanguageCode(sourceLang, 'source');
-    if (source !== undefined) url.searchParams.set('source_lang', source);
-    const body = await requestJSON(url.toString(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'User-Agent': CHROME_USER_AGENT }
-    }, control, 'Yandex');
-    if (body?.code !== 200) throw responseError('Yandex', body, body?.code);
-    if (!Array.isArray(body.text) || !body.text.length || body.text.some(value => typeof value !== 'string' || !value.trim())) {
-        throw new Error('Invalid Yandex translation response');
+    const log = createApiLogger(options.logApiPayload, { provider: 'Yandex' });
+    let control = options.control;
+    try {
+        const { text, sourceLang, targetLang } = normalizeTranslationOptions(options);
+        control = ensureControl(control);
+        if (UNSUPPORTED_TARGETS.has(targetLang)) throw unsupportedTarget('Yandex', targetLang);
+        const url = new URL(URL_BASE);
+        url.searchParams.set('id', `${randomUUID().replace(/-/g, '')}-0-0`);
+        url.searchParams.set('srv', 'android');
+        url.searchParams.set('target_lang', mapLanguageCode(targetLang));
+        url.searchParams.set('text', text);
+        const source = mapLanguageCode(sourceLang, 'source');
+        if (source !== undefined) url.searchParams.set('source_lang', source);
+        log('Request', { body: Object.fromEntries(url.searchParams) });
+        const body = await requestJSON(url.toString(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'User-Agent': CHROME_USER_AGENT }
+        }, control, 'Yandex', log);
+        if (body?.code !== 200) throw responseError('Yandex', body, body?.code);
+        if (!Array.isArray(body.text) || !body.text.length || body.text.some(value => typeof value !== 'string' || !value.trim())) {
+            throw new Error('Invalid Yandex translation response');
+        }
+        return translationText(body.text.join(''), 'Yandex');
+    } catch (error) {
+        throw reportApiFailure(log, error, control);
     }
-    return translationText(body.text.join(''), 'Yandex');
 }
 
 module.exports = {

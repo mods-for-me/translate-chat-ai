@@ -2,7 +2,7 @@
 
 const { randomBytes } = require('crypto');
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
-const { CHROME_USER_AGENT, ensureControl, requestJSON, assertActiveControl } = require('../../utils/request-timeout');
+const { CHROME_USER_AGENT, ensureControl, requestJSON, assertActiveControl, createApiLogger, reportApiFailure } = require('../../utils/request-timeout');
 const { responseError, translationText } = require('../../utils/error-handler');
 
 const URL_BASE = 'https://translate.alibaba.com';
@@ -25,34 +25,41 @@ function mapLanguageCode(language) {
 }
 
 async function translate(options) {
-    const { text, sourceLang, targetLang } = normalizeTranslationOptions(options);
-    const control = ensureControl(options.control);
-    const headers = { 'User-Agent': CHROME_USER_AGENT, 'Referer': `${URL_BASE}/`, 'Origin': URL_BASE };
-    const csrf = await requestJSON(`${URL_BASE}/api/translate/csrftoken`, { headers }, control, 'Alibaba');
-    if (typeof csrf?.token !== 'string' || !/^[A-Za-z0-9-]{1,128}$/.test(csrf.token) ||
-        typeof csrf.headerName !== 'string' || !/^X-[A-Za-z0-9_-]{1,80}$/i.test(csrf.headerName)) {
-        throw new Error('Invalid Alibaba session response');
+    const log = createApiLogger(options.logApiPayload, { provider: 'Alibaba' });
+    let control = options.control;
+    try {
+        const { text, sourceLang, targetLang } = normalizeTranslationOptions(options);
+        control = ensureControl(control);
+        const headers = { 'User-Agent': CHROME_USER_AGENT, 'Referer': `${URL_BASE}/`, 'Origin': URL_BASE };
+        const csrf = await requestJSON(`${URL_BASE}/api/translate/csrftoken`, { headers }, control, 'Alibaba');
+        if (typeof csrf?.token !== 'string' || !/^[A-Za-z0-9-]{1,128}$/.test(csrf.token) ||
+            typeof csrf.headerName !== 'string' || !/^X-[A-Za-z0-9_-]{1,80}$/i.test(csrf.headerName)) {
+            throw new Error('Invalid Alibaba session response');
+        }
+        assertActiveControl(control);
+        const boundary = `----TranslateChat${randomBytes(16).toString('hex')}`;
+        const fields = {
+            query: text,
+            srcLang: mapLanguageCode(sourceLang),
+            tgtLang: mapLanguageCode(targetLang),
+            domain: 'general',
+            _csrf: csrf.token
+        };
+        const multipart = Object.keys(fields).map(name =>
+            `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${fields[name]}\r\n`
+        ).join('') + `--${boundary}--\r\n`;
+        log('Request', { body: { query: fields.query, srcLang: fields.srcLang, tgtLang: fields.tgtLang, domain: fields.domain } });
+        const body = await requestJSON(`${URL_BASE}/api/translate/text`, {
+            method: 'POST',
+            headers: { ...headers, [csrf.headerName]: csrf.token, 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+            body: multipart
+        }, control, 'Alibaba', log);
+        if (body?.success !== true) throw responseError('Alibaba', body, body?.code);
+        const result = translationText(body?.data?.translateText, 'Alibaba');
+        return translationText(decodeHTML(result), 'Alibaba');
+    } catch (error) {
+        throw reportApiFailure(log, error, control);
     }
-    assertActiveControl(control);
-    const boundary = `----TranslateChat${randomBytes(16).toString('hex')}`;
-    const fields = {
-        query: text,
-        srcLang: mapLanguageCode(sourceLang),
-        tgtLang: mapLanguageCode(targetLang),
-        domain: 'general',
-        _csrf: csrf.token
-    };
-    const multipart = Object.keys(fields).map(name =>
-        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${fields[name]}\r\n`
-    ).join('') + `--${boundary}--\r\n`;
-    const body = await requestJSON(`${URL_BASE}/api/translate/text`, {
-        method: 'POST',
-        headers: { ...headers, [csrf.headerName]: csrf.token, 'Content-Type': `multipart/form-data; boundary=${boundary}` },
-        body: multipart
-    }, control, 'Alibaba');
-    if (body?.success !== true) throw responseError('Alibaba', body, body?.code);
-    const result = translationText(body?.data?.translateText, 'Alibaba');
-    return translationText(decodeHTML(result), 'Alibaba');
 }
 
 module.exports = {

@@ -1,7 +1,7 @@
 'use strict';
 
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
-const { ensureControl, requestJSON, assertActiveControl } = require('../../utils/request-timeout');
+const { ensureControl, requestJSON, assertActiveControl, createApiLogger, reportApiFailure } = require('../../utils/request-timeout');
 const { unsupportedTarget, translationText } = require('../../utils/error-handler');
 
 const MAX_REQUEST_BYTES = 128 * 1024;
@@ -71,27 +71,31 @@ function buildRequestBody(text, sourceLang, targetLang, contextOptions) {
 }
 
 async function translate(options) {
-    const control = ensureControl(options.control);
-    const { text, sourceLang, targetLang } = normalizeTranslationOptions(options);
-    const baseUrl = normalizeBaseUrl(options.endpoint?.url);
-    const key = typeof options.endpoint?.key === 'string' ? options.endpoint.key.trim() : '';
-    if (!key) throw new Error('Endpoint API key not configured');
+    const log = createApiLogger(options.logApiPayload, { provider: 'DeepL' });
+    let control = options.control;
+    try {
+        control = ensureControl(control);
+        const { text, sourceLang, targetLang } = normalizeTranslationOptions(options);
+        const baseUrl = normalizeBaseUrl(options.endpoint?.url);
+        const key = typeof options.endpoint?.key === 'string' ? options.endpoint.key.trim() : '';
+        if (!key) throw new Error('Endpoint API key not configured');
 
-    const { body, serialized } = buildRequestBody(text, sourceLang, targetLang, options.contextOptions);
-    const logApiPayload = typeof options.logApiPayload === 'function' ? options.logApiPayload : () => {};
-    logApiPayload('Request', { provider: 'DeepL', body });
-    const response = await requestJSON(`${baseUrl}/v2/translate`, {
-        method: 'POST',
-        redirect: 'error',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `DeepL-Auth-Key ${key}` },
-        body: serialized
-    }, control, 'DeepL');
-    logApiPayload('Response', { provider: 'DeepL', body: response });
-    assertActiveControl(control);
-    if (!Array.isArray(response?.translations) || response.translations.length !== 1) {
-        throw new Error('Invalid DeepL translation response');
+        const { body, serialized } = buildRequestBody(text, sourceLang, targetLang, options.contextOptions);
+        log('Request', { body });
+        const response = await requestJSON(`${baseUrl}/v2/translate`, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `DeepL-Auth-Key ${key}` },
+            body: serialized
+        }, control, 'DeepL', log);
+        assertActiveControl(control);
+        if (!Array.isArray(response?.translations) || response.translations.length !== 1) {
+            throw new Error('Invalid DeepL translation response');
+        }
+        return translationText(response.translations[0]?.text, 'DeepL');
+    } catch (error) {
+        throw reportApiFailure(log, error, control);
     }
-    return translationText(response.translations[0]?.text, 'DeepL');
 }
 
 module.exports = {

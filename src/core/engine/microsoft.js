@@ -1,7 +1,7 @@
 'use strict';
 
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
-const { CHROME_USER_AGENT, ensureControl, requestJSON } = require('../../utils/request-timeout');
+const { CHROME_USER_AGENT, ensureControl, requestJSON, createApiLogger, reportApiFailure } = require('../../utils/request-timeout');
 const { translationText } = require('../../utils/error-handler');
 
 const URL_BASE = 'https://edge.microsoft.com/translate/translatetext';
@@ -30,19 +30,27 @@ function mapLanguageCode(language, role = 'target') {
 }
 
 async function translate(options) {
-    const { text, sourceLang, targetLang } = normalizeTranslationOptions(options);
-    const control = ensureControl(options.control);
-    const url = new URL(URL_BASE);
-    url.searchParams.set('from', mapLanguageCode(sourceLang, 'source'));
-    url.searchParams.set('to', mapLanguageCode(targetLang));
-    url.searchParams.set('isEnterpriseClient', 'false');
-    const body = await requestJSON(url.toString(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'User-Agent': CHROME_USER_AGENT },
-        body: JSON.stringify([escapeHTML(text)])
-    }, control, 'Microsoft');
-    const result = translationText(body?.[0]?.translations?.[0]?.text, 'Microsoft');
-    return translationText(decodeHTML(result), 'Microsoft');
+    const log = createApiLogger(options.logApiPayload, { provider: 'Microsoft' });
+    let control = options.control;
+    try {
+        const { text, sourceLang, targetLang } = normalizeTranslationOptions(options);
+        control = ensureControl(control);
+        const url = new URL(URL_BASE);
+        url.searchParams.set('from', mapLanguageCode(sourceLang, 'source'));
+        url.searchParams.set('to', mapLanguageCode(targetLang));
+        url.searchParams.set('isEnterpriseClient', 'false');
+        const requestBody = [escapeHTML(text)];
+        log('Request', { parameters: Object.fromEntries(url.searchParams), body: requestBody });
+        const body = await requestJSON(url.toString(), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'User-Agent': CHROME_USER_AGENT },
+            body: JSON.stringify(requestBody)
+        }, control, 'Microsoft', log);
+        const result = translationText(body?.[0]?.translations?.[0]?.text, 'Microsoft');
+        return translationText(decodeHTML(result), 'Microsoft');
+    } catch (error) {
+        throw reportApiFailure(log, error, control);
+    }
 }
 
 module.exports = {

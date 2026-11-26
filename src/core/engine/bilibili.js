@@ -26,5 +26,5 @@ module.exports = {
         temperature: 0,
         stream: false,
         chat_template_kwargs: { enable_thinking: false }
-    }, parseContent, 'Index-Translate-Client/1.0')
+    }, parseContent, 'Index-Translate-Client/1.0', 'Bilibili Index')
 };

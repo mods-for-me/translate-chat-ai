@@ -1,7 +1,7 @@
 'use strict';
 
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
-const { CHROME_USER_AGENT, ensureControl, requestJSON } = require('../../utils/request-timeout');
+const { CHROME_USER_AGENT, ensureControl, requestJSON, createApiLogger, reportApiFailure } = require('../../utils/request-timeout');
 const { responseError, unsupportedTarget, translationText } = require('../../utils/error-handler');
 
 const URL_BASE = 'https://webapi.laratranslate.com/translate/segmented';
@@ -15,17 +15,13 @@ function mapLanguageCode(language, role = 'target') {
 }
 
 async function translate(options) {
-    const { text, sourceLang, targetLang } = normalizeTranslationOptions(options);
-    const control = ensureControl(options.control);
-    if (UNSUPPORTED_TARGETS.has(targetLang)) throw unsupportedTarget('Lara', targetLang);
-    const body = await requestJSON(URL_BASE, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-Lara-Client': 'Webapp',
-            'User-Agent': CHROME_USER_AGENT
-        },
-        body: JSON.stringify({
+    const log = createApiLogger(options.logApiPayload, { provider: 'Lara' });
+    let control = options.control;
+    try {
+        const { text, sourceLang, targetLang } = normalizeTranslationOptions(options);
+        control = ensureControl(control);
+        if (UNSUPPORTED_TARGETS.has(targetLang)) throw unsupportedTarget('Lara', targetLang);
+        const requestBody = {
             q: text,
             source: mapLanguageCode(sourceLang, 'source'),
             target: mapLanguageCode(targetLang),
@@ -35,14 +31,26 @@ async function translate(options) {
             adapt_to: [],
             glossaries: [],
             instructions: []
-        })
-    }, control, 'Lara');
-    if (body?.status !== 200) throw responseError('Lara', body, body?.status);
-    const translations = body?.content?.translations;
-    if (!Array.isArray(translations) || !translations.length || translations.some(item => typeof item?.translation !== 'string' || !item.translation.trim())) {
-        throw new Error('Invalid Lara translation response');
+        };
+        log('Request', { body: requestBody });
+        const body = await requestJSON(URL_BASE, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Lara-Client': 'Webapp',
+                'User-Agent': CHROME_USER_AGENT
+            },
+            body: JSON.stringify(requestBody)
+        }, control, 'Lara', log);
+        if (body?.status !== 200) throw responseError('Lara', body, body?.status);
+        const translations = body?.content?.translations;
+        if (!Array.isArray(translations) || !translations.length || translations.some(item => typeof item?.translation !== 'string' || !item.translation.trim())) {
+            throw new Error('Invalid Lara translation response');
+        }
+        return translationText(translations.map(item => item.translation).join(''), 'Lara');
+    } catch (error) {
+        throw reportApiFailure(log, error, control);
     }
-    return translationText(translations.map(item => item.translation).join(''), 'Lara');
 }
 
 module.exports = {

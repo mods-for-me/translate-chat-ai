@@ -2,7 +2,7 @@
 
 const {
     requestWithTimeout, CHROME_USER_AGENT, ensureControl, readErrorJSON, httpError,
-    assertActiveControl, getRemainingTime
+    assertActiveControl, getRemainingTime, readJSONResponse, createApiLogger, reportApiFailure
 } = require('../../utils/request-timeout');
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
 const { CONTEXT_MAX_MESSAGES_LIMIT } = require('../../managers/context-manager');
@@ -86,8 +86,8 @@ function createMessages(options) {
 }
 
 // Bilibili shares this request protocol and applies its fixed parameters last.
-async function translateChat(options, fixedParams = {}, parseContent = parseAIContent, userAgent = CHROME_USER_AGENT) {
-    const { endpoint, model, logApiPayload = () => {} } = options;
+async function translateChat(options, fixedParams = {}, parseContent = parseAIContent, userAgent = CHROME_USER_AGENT, provider = 'AI') {
+    const { endpoint, model } = options;
     const control = ensureControl(options.control);
     if (!endpoint || !endpoint.url) throw new Error('Endpoint URL not configured');
     if (!endpoint.key) throw new Error('Endpoint API key not configured');
@@ -108,7 +108,8 @@ async function translateChat(options, fixedParams = {}, parseContent = parseAICo
             : { ...baseBody, ...options.thinkingParams }),
         ...fixedParams
     };
-    logApiPayload('Request', { model, body: requestBody });
+    const log = createApiLogger(options.logApiPayload, { provider, model });
+    log('Request', { body: requestBody });
 
     try {
         const result = await requestWithTimeout(`${endpoint.url}/chat/completions`, {
@@ -122,13 +123,11 @@ async function translateChat(options, fixedParams = {}, parseContent = parseAICo
         }, getRemainingTime(control), async response => {
             assertActiveControl(control);
             if (!response.ok) {
-                const body = await readErrorJSON(response, control);
-                logApiPayload('Error Response', { model, status: response.status, statusText: response.statusText || '', body });
+                const body = await readErrorJSON(response, control, log);
                 throw httpError('', response, body);
             }
-            const body = await response.json();
+            const body = await readJSONResponse(response, control, log);
             assertActiveControl(control);
-            logApiPayload('Response', { model, status: response.status, body });
             const content = parseContent(body.choices?.[0]?.message?.content);
             if (typeof content !== 'string' || !content.trim()) throw new Error('Invalid AI translation response');
             return content.trim();
@@ -136,9 +135,7 @@ async function translateChat(options, fixedParams = {}, parseContent = parseAICo
         assertActiveControl(control);
         return result;
     } catch (error) {
-        assertActiveControl(control);
-        logApiPayload('Request Failed', { model, error: error.message || String(error) });
-        throw error;
+        throw reportApiFailure(log, error, control);
     }
 }
 

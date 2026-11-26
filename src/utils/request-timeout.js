@@ -162,10 +162,75 @@ function ensureControl(control) {
   return active;
 }
 
-async function readErrorJSON(response, control) {
+function createApiLogger(callback, metadata = {}) {
+  return (title, payload) => {
+    if (typeof callback !== 'function') return;
+    try {
+      const result = callback(title, { ...metadata, ...payload });
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch (_) {}
+  };
+}
+
+function apiErrorMessage(error) {
+  return String(error?.message || error).replace(/https?:\/\/[^\s"'<>]+/gi, '[URL]');
+}
+
+function reportApiFailure(log, error, control) {
+  try { assertActiveControl(control); } catch (inactiveError) { error = inactiveError; }
+  createApiLogger(log)('Request Failed', {
+    message: apiErrorMessage(error),
+    type: error?.type || error?.name,
+    code: error?.code,
+    status: error?.statusCode ?? error?.status
+  });
+  return error;
+}
+
+function invalidJSONError(response, cause) {
+  const message = `invalid json response body at ${response.url} reason: ${cause.message}`;
+  let FetchError;
+  try { FetchError = require('node-fetch').FetchError; } catch (_) {}
+  if (typeof FetchError === 'function') return new FetchError(message, 'invalid-json');
+  const error = new Error(message);
+  error.name = 'FetchError';
+  error.type = 'invalid-json';
+  return error;
+}
+
+async function readJSONResponse(response, control, log) {
+  assertActiveControl(control);
+  const emit = createApiLogger(log);
+  const title = response.ok ? 'Response' : 'Error Response';
+  const status = { status: response.status, statusText: response.statusText || '' };
+  let rawBody;
+  let body;
+  const hasText = typeof response.text === 'function';
+  try {
+    if (hasText) {
+      rawBody = await response.text();
+      assertActiveControl(control);
+      try { body = JSON.parse(rawBody); } catch (error) { throw invalidJSONError(response, error); }
+    } else {
+      // Older response doubles expose json() only; production consumes text once.
+      body = await response.json();
+    }
+    assertActiveControl(control);
+  } catch (error) {
+    assertActiveControl(control);
+    if (rawBody !== undefined || error?.type === 'invalid-json' || error?.name === 'SyntaxError') {
+      emit(title, { ...status, ...(rawBody === undefined ? {} : { rawBody }), parseError: apiErrorMessage(error) });
+    }
+    throw error;
+  }
+  emit(title, { ...status, body });
+  return body;
+}
+
+async function readErrorJSON(response, control, log) {
   let body = {};
   try {
-    body = await response.json();
+    body = await readJSONResponse(response, control, log);
     assertActiveControl(control);
   } catch (error) {
     assertActiveControl(control);
@@ -280,7 +345,7 @@ async function requestWithTimeout(url, options = {}, timeoutMs = HTTP_REQUEST_TI
       const request = require('node-fetch');
       response = await request(url, fetchOptions);
       assertActive();
-      const result = typeof consumeResponse === 'function' ? await consumeResponse(response) : response;
+      const result = typeof consumeResponse === 'function' ? await consumeResponse(response, abortRequest) : response;
       assertActive();
       return result;
     })();
@@ -310,12 +375,12 @@ async function requestWithTimeout(url, options = {}, timeoutMs = HTTP_REQUEST_TI
   }
 }
 
-async function requestJSON(url, options, control, provider) {
+async function requestJSON(url, options, control, provider, log) {
   control = ensureControl(control);
   const result = await requestWithTimeout(url, options, getRemainingTime(control), async response => {
     assertActiveControl(control);
-    if (!response.ok) throw httpError(provider, response, await readErrorJSON(response, control));
-    const body = await response.json();
+    if (!response.ok) throw httpError(provider, response, await readErrorJSON(response, control, log));
+    const body = await readJSONResponse(response, control, log);
     assertActiveControl(control);
     return body;
   }, control);
@@ -328,6 +393,9 @@ module.exports = {
   runWithTimeout,
   requestJSON,
   ensureControl,
+  createApiLogger,
+  reportApiFailure,
+  readJSONResponse,
   readErrorJSON,
   httpError,
   CHROME_USER_AGENT,

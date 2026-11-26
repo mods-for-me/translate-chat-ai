@@ -50,6 +50,52 @@ function getProviderId(endpointInfo) {
     return 'ai';
 }
 
+function formatApiPayload(payload) {
+    // Keep JSON's field/value semantics, but display text with real line breaks.
+    const value = JSON.parse(JSON.stringify(payload));
+    const lines = [];
+    const append = (text, indent = '') => {
+        const width = Math.max(1, 120 - indent.length);
+        for (const line of text.split(/\r\n|\r|\n/)) {
+            const characters = Array.from(line);
+            if (!characters.length) lines.push(indent);
+            for (let offset = 0; offset < characters.length; offset += width) {
+                lines.push(indent + characters.slice(offset, offset + width).join(''));
+            }
+        }
+    };
+    const write = (label, item, indent = '') => {
+        const prefix = `${label}:`;
+        if (typeof item === 'string') {
+            const textLines = item.split(/\r\n|\r|\n/);
+            const inline = `${prefix} ${item || '""'}`;
+            if (textLines.length === 1 && Array.from(indent + inline).length <= 120) {
+                append(inline, indent);
+                return;
+            }
+            append(prefix, indent);
+            append(item, `${indent}  `);
+        } else if (item && typeof item === 'object') {
+            const entries = Object.entries(item);
+            append(`${prefix}${entries.length ? '' : Array.isArray(item) ? ' []' : ' {}'}`, indent);
+            for (const [key, child] of entries) {
+                const childLabel = Array.isArray(item)
+                    ? `[${key}]${child && typeof child.role === 'string' ? ` (${child.role})` : ''}`
+                    : key;
+                write(childLabel, child, `${indent}  `);
+            }
+        } else {
+            append(`${prefix} ${JSON.stringify(item)}`, indent);
+        }
+    };
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const [key, item] of Object.entries(value)) write(key, item);
+    } else {
+        write('body', value);
+    }
+    return lines.join('\n');
+}
+
 // Supported languages list - single source of truth
 const AVAILABLE_LANGUAGES = [
     'am', 'ar', 'az', 'be', 'bg', 'bn', 'ca', 'cs', 'da', 'de',
@@ -144,7 +190,8 @@ class TranslationService {
         if (!this.apiLogEnabled || !this.apiLogLogger) return;
 
         try {
-            this.apiLogLogger(`[TERA Translate API Log] ${title}\n${JSON.stringify(payload, null, 2)}`);
+            const result = this.apiLogLogger(`[TERA Translate API Log] ${title}\n${formatApiPayload(payload)}`);
+            if (result && typeof result.catch === 'function') result.catch(() => {});
         } catch (e) {
             console.error('API log failed:', e);
         }
@@ -469,7 +516,10 @@ class TranslationService {
      * @private
      */
     async _translateWithGoogle(text, targetLang, sourceLang, control = null) {
-        const result = await getEngine('google').translate({ text, targetLang, sourceLang, control });
+        const result = await getEngine('google').translate({
+            text, targetLang, sourceLang, control,
+            logApiPayload: this.apiLogEnabled ? this._logApiPayload.bind(this) : undefined
+        });
         assertActiveControl(control);
         return result;
     }
@@ -479,7 +529,10 @@ class TranslationService {
      * @private
      */
     async _googleGTX(text, targetLang, sourceLang, control = null) {
-        return getEngine('google').gtx({ text, targetLang, sourceLang, control });
+        return getEngine('google').gtx({
+            text, targetLang, sourceLang, control,
+            logApiPayload: this.apiLogEnabled ? this._logApiPayload.bind(this) : undefined
+        });
     }
 
     /**
@@ -487,7 +540,10 @@ class TranslationService {
      * @private
      */
     async _googleDict(text, targetLang, sourceLang, control = null) {
-        return getEngine('google').dict({ text, targetLang, sourceLang, control });
+        return getEngine('google').dict({
+            text, targetLang, sourceLang, control,
+            logApiPayload: this.apiLogEnabled ? this._logApiPayload.bind(this) : undefined
+        });
     }
 
     /**
