@@ -1031,7 +1031,7 @@ class SettingsUI {
         const meta = this.node('div', 'context-history-meta');
         meta.append(
           this.node('span', 'badge', this.formatContextChannel(item.channelKey)),
-          this.node('span', 'context-history-sender', item.name || 'Unknown'),
+          this.node('span', 'context-history-sender', item.name || this.t('uiUnknownSender')),
           this.node('span', `badge ${item.isOwn ? 'context-dir-own' : ''}`.trim(),
             this.t(item.isOwn ? 'uiContextDirectionOwn' : 'uiContextDirectionReceive'))
         );
@@ -1507,6 +1507,7 @@ class SettingsUI {
     const keyField = this.node('div', 'field');
     const keyInput = this.node('input', endpoint.hasKey ? 'endpoint-key-input has-key' : 'endpoint-key-input');
     keyInput.type = 'password';
+    keyInput.setAttribute('aria-label', this.t('uiApiKey'));
     keyInput.required = true;
     keyInput.autocomplete = 'new-password';
     keyInput.placeholder = endpoint.hasKey ? (endpoint.maskedKey || '••••••••') : this.t('uiKeyMissing');
@@ -1548,6 +1549,7 @@ class SettingsUI {
     const searchLabel = this.text('label', 'uiSearchModels');
     const searchInput = this.node('input');
     searchInput.type = 'search';
+    searchInput.setAttribute('aria-label', this.t('uiSearchModels'));
     searchInput.value = query;
     searchInput.disabled = busy;
     searchInput.dataset.focus = `ep:${endpoint.name}:query`;
@@ -1573,6 +1575,7 @@ class SettingsUI {
     const manualLabel = this.text('label', 'uiModelId');
     const manualInput = this.node('input');
     manualInput.type = 'text';
+    manualInput.setAttribute('aria-label', this.t('uiModelId'));
     manualInput.required = true;
     manualInput.value = draft.manual;
     manualInput.disabled = busy;

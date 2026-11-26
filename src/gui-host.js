@@ -138,7 +138,7 @@ class GuiHost {
         this.releaseWindow(context);
       }
       this.mod.error('Could not open translation settings:', error);
-      this.mod.command.message(this.t('uiBetaRequired'));
+      this.mod.command.message(this.t('uiLoadFailed'));
       return false;
     }
   }

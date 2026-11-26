@@ -457,7 +457,10 @@ class ChatHooks {
 
     _recordOutcome(task, outcome) {
         if (task.direct) return outcome.result || outcome.error;
-        const providerName = info => info?.isGoogle ? 'Google' : (info?.model || info?.endpoint?.name || 'unknown');
+        const providerName = info => {
+            if (info?.endpoint?.builtin && !info.model) return this.translationService._getProviderName(info);
+            return info?.isGoogle ? 'Google' : (info?.model || info?.endpoint?.name || 'unknown');
+        };
         return this.translationService.recordQueueOutcome(task.direction, {
             ...outcome,
             primaryProvider: providerName(task.endpoints.primary),

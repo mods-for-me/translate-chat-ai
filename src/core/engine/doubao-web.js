@@ -268,7 +268,7 @@ async function translate(options) {
 module.exports = {
     providerId: 'doubao-web',
     displayNameKey: 'doubaoWebTranslate',
-    displayName: 'Doubao Web',
+    displayName: 'Doubao',
     supportsModels: false,
     builtin: { name: 'doubao-web', url: URL_BASE, key: '', models: [], extraParams: {} },
     mapLanguageCode,

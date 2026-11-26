@@ -65,7 +65,7 @@ async function translate(options) {
 module.exports = {
     providerId: 'alibaba',
     displayNameKey: 'alibabaTranslate',
-    displayName: 'Alibaba Web',
+    displayName: 'Alibaba',
     supportsModels: false,
     builtin: { name: 'alibaba', url: URL_BASE, key: '', models: [], extraParams: {} },
     mapLanguageCode,

@@ -260,6 +260,10 @@ module.exports = class Translator {
       return 'Google';
     }
 
+    if (endpointInfo.endpoint?.builtin && !endpointInfo.model) {
+      return this.translationService._getProviderName(endpointInfo);
+    }
+
     return endpointInfo.model || endpointInfo.endpoint?.name || 'unknown';
   }
 
