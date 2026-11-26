@@ -68,9 +68,10 @@ Start Toolbox in **GUI mode** to open the local settings window and manage confi
         ```
         
     *   **Important Notes**:
+        - Receive and send can each use the most recent `1–2000` messages from the current channel per request; `0` turns context off. History keeps up to `2000` messages across all channels, with an original and its translation counting as one. Legacy `-1` settings are treated as `2000`.
         - More context messages increase input token consumption for AI interfaces.
         - Receive and send follow their own primary interfaces. Selecting an interface without context support turns context off for that direction and remembers its count; switching back restores it. A direction originally set to `0` stays off.
-        - Fallback selection does not change context switches or counts. Built-in traditional interfaces, including Lara and Doubao, receive only the current text; DeepL supports chat context.
+        - Fallback translation uses the context already captured for that message, including its direction's message count and the original-text reference setting. Built-in traditional interfaces, including Lara and Doubao, receive only the current text; DeepL supports chat context.
 
 *   **Local Cache**:
     *   Caches translated content locally; identical content does not require repeated API requests.
@@ -131,6 +132,8 @@ The primary interface has 90 seconds to complete a translation, and the fallback
 
 Open the settings window and its interface manager. Add a custom interface by entering these fields, then save the form:
 
+Custom interface names preserve their spelling and are case-sensitive: `MyAI` and `myai` can coexist. Chinese and other Unicode names are supported; leading and trailing spaces are removed. Built-in names remain reserved.
+
 | Field | Example |
 | :--- | :--- |
 | Name | `mygpt` |
@@ -163,6 +166,8 @@ Choose **DeepL API Free** or **DeepL API Pro** in the add-interface form, enter 
 | DeepL API Pro | `deepl-pro` | `https://api.deepl.com` |
 
 DeepL interfaces appear under traditional translation and stay editable and removable in custom interface management. They support receive, send and fallback selections, local cache, API tests and chat context. They use DeepL's `/v2/translate` API and do not need a model list or thinking settings. Supported translation languages follow the DeepL API; unsupported targets use the configured fallback.
+
+DeepL request bodies (current text and context) are still limited to `128 KiB`, so a request may include fewer history messages than configured.
 
 ### DeepSeek V4 (Recommended)
 

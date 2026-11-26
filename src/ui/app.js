@@ -33,7 +33,7 @@ const CONTEXT_MESSAGE_PRESETS = [
   { value: '30', text: '30' },
   { value: '50', text: '50' },
   { value: '100', text: '100' },
-  { value: '-1', labelKey: 'contextUnlimited' }
+  { value: '2000', labelKey: 'contextUnlimited' }
 ];
 const NUMBER_PRESETS = {
   contextReceiveMaxMessages: CONTEXT_MESSAGE_PRESETS,
@@ -65,6 +65,7 @@ const NUMBER_PRESETS = {
   ]
 };
 const titleCase = value => value[0].toUpperCase() + value.slice(1);
+const contextMessageValue = value => Number(value) === -1 ? '2000' : String(value ?? 0);
 const parseModels = text => [...new Set(text.split(/[\n,]/).map(value => value.trim()).filter(Boolean))];
 const formatMessage = (message, args) => message.replace(/\{(\d+)\}/g, (match, index) => args[index] === undefined ? match : String(args[index]));
 const testKeyForModel = (endpointName, model) => `model:${endpointName}:${model}`;
@@ -89,7 +90,6 @@ class SettingsUI {
     this.settingErrors = new Map();
     this.numberDrafts = new Map();
     this.customFields = new Set();
-    this.lastContextValues = { receive: '10', send: '10' };
     this.addingEndpoint = false;
     this.addDraft = null;
     this.addError = '';
@@ -477,7 +477,7 @@ class SettingsUI {
       if (field.type === 'language') this.syncSelect(field.control);
       if (field.presets) this.renderPresetState(key, field, disabled);
     }
-    this.renderContextSwitch();
+    this.renderContextSupport();
     this.renderDirections();
     this.renderInterfaces();
     this.renderCache();
@@ -526,21 +526,11 @@ class SettingsUI {
     const direction = CONTEXT_DIRECTIONS.find(item => key === `context${titleCase(item)}MaxMessages`);
     if (!direction) return false;
     const endpoint = this.contextEndpoint(direction);
-    return endpoint?.supportsContext !== true || this.busy.has('context:toggle') ||
+    return endpoint?.supportsContext !== true ||
       this.busy.has(`direction:${direction}`) || this.busy.has(`endpoint:delete:${endpoint?.name}`);
   }
-  renderContextSwitch() {
-    const toggle = this.id('context-enabled');
-    if (!toggle) return;
-    const supported = CONTEXT_DIRECTIONS.filter(direction => this.contextEndpoint(direction)?.supportsContext === true);
-    toggle.checked = supported.some(direction => Number(this.state.settings[`context${titleCase(direction)}MaxMessages`] ?? 0) !== 0);
-    toggle.disabled = !supported.length || this.busy.has('context:toggle') ||
-      CONTEXT_DIRECTIONS.some(direction => this.busy.has(`setting:context${titleCase(direction)}MaxMessages`) ||
-        this.busy.has(`direction:${direction}`) || this.busy.has(`endpoint:delete:${this.contextEndpoint(direction)?.name}`));
+  renderContextSupport() {
     for (const direction of CONTEXT_DIRECTIONS) {
-      const key = `context${titleCase(direction)}MaxMessages`;
-      const saved = String(this.state.context?.savedMaxMessages?.[direction] ?? this.state.settings[key] ?? 0);
-      if (saved !== '0') this.lastContextValues[direction] = saved;
       const note = this.id(`context-support-${direction}`);
       const endpoint = this.contextEndpoint(direction);
       const message = endpoint && !endpoint.supportsContext
@@ -551,30 +541,9 @@ class SettingsUI {
       }
     }
   }
-  async toggleContextEnabled(enabled) {
-    if (this.busy.has('context:toggle') || this.id('context-enabled')?.disabled) return;
-    this.busy.add('context:toggle');
-    this.render();
-    try {
-      for (const direction of CONTEXT_DIRECTIONS) {
-        if (this.contextEndpoint(direction)?.supportsContext !== true) continue;
-        const key = `context${titleCase(direction)}MaxMessages`;
-        const value = enabled ? this.lastContextValues[direction] || '10' : '0';
-        const field = this.fields.get(key);
-        this.numberDrafts.delete(key);
-        this.customFields.delete(key);
-        if (String(this.state.settings[key] ?? 0) === value) continue;
-        const ok = await this.perform(`setting:${key}`, 'settings:set', { key, value }, field?.error, false);
-        if (!ok) return;
-      }
-      this.feedback(this.t('uiApplied'));
-    } finally {
-      this.busy.delete('context:toggle');
-      this.render();
-    }
-  }
   displayValue(key) {
     const value = this.state.settings[key];
+    if (key === 'contextReceiveMaxMessages' || key === 'contextSendMaxMessages') return contextMessageValue(value);
     return key === 'cacheCleanupPercentage' ? String(Number((Number(value) * 100).toFixed(6))) : String(value ?? '');
   }
   languageName(code) {
@@ -831,21 +800,11 @@ class SettingsUI {
   }
   buildContext() {
     const context = this.card('contextSettings', 'full-width', 'uiContextSectionHint');
-    const headerRow = this.node('div', 'switch-row');
-    const toggleLabel = this.text('label', 'uiContextEnabled', 'switch-label');
-    toggleLabel.htmlFor = 'context-enabled';
-    const toggle = this.node('input', 'switch');
-    toggle.id = 'context-enabled';
-    toggle.type = 'checkbox';
-    toggle.addEventListener('change', () => this.toggleContextEnabled(toggle.checked));
-    headerRow.append(toggleLabel, toggle);
-    context.firstElementChild.append(headerRow);
-
     const contextGrid = this.node('div', 'context-grid');
     for (const direction of CONTEXT_DIRECTIONS) {
       const key = `context${titleCase(direction)}MaxMessages`;
       const field = this.field(contextGrid, key,
-        `context${titleCase(direction)}MaxMessages`, 'number', { min: -1, max: 100, step: 1, required: '' });
+        `context${titleCase(direction)}MaxMessages`, 'number', { min: 0, max: 2000, step: 1, required: '' });
       const support = this.node('p', 'note context-support');
       support.id = `context-support-${direction}`;
       support.setAttribute('role', 'status');
@@ -856,7 +815,7 @@ class SettingsUI {
     const footer = this.node('div', 'context-footer');
     const contextStats = this.node('span', 'note');
     contextStats.id = 'context-stats';
-    footer.append(this.text('span', 'contextAiOnlyNote', 'note'), contextStats);
+    footer.append(contextStats);
 
     const historySection = this.node('div', 'context-history-section');
     historySection.id = 'context-history-section';
@@ -880,7 +839,7 @@ class SettingsUI {
     historyPanel.hidden = true;
     historySection.append(historyToggle, historyPanel);
 
-    context.append(contextGrid, this.text('p', 'uiContextHint', 'note'), footer, historySection);
+    context.append(contextGrid, footer, historySection);
     return context;
   }
   formatContextChannel(channelKey) {
@@ -1123,7 +1082,7 @@ class SettingsUI {
       thinking: DIRECTIONS.map(direction => this.state.settings[`thinking${titleCase(direction)}Mode`]),
       errors: [this.directionErrors, [...this.settingErrors]],
       busy: [...this.busy].filter(key => key.startsWith('direction:') || key.startsWith('setting:thinking') ||
-        key.startsWith('setting:context') || key === 'context:toggle'),
+        key.startsWith('setting:context')),
       testing: [...this.testing].filter(key => key.startsWith('direction:')),
       results: DIRECTIONS.map(direction => this.testResults.get(testKeyForDirection(direction)) || null)
     });
@@ -1152,8 +1111,7 @@ class SettingsUI {
       endpointLabel.htmlFor = `endpoint-${direction}`;
       const endpointSelect = this.node('select');
       endpointSelect.id = `endpoint-${direction}`;
-      const contextBusy = direction !== 'fallback' && (this.busy.has('context:toggle') ||
-        this.busy.has(`setting:context${titleCase(direction)}MaxMessages`));
+      const contextBusy = direction !== 'fallback' && this.busy.has(`setting:context${titleCase(direction)}MaxMessages`);
       for (const item of orderedEndpoints) {
         this.option(endpointSelect, item.name, item.displayName || item.name,
           this.t(item.translationType === 'traditional' ? 'uiTraditionalTranslation' : 'uiAiTranslation'));
@@ -1279,10 +1237,10 @@ class SettingsUI {
   }
   uniqueEndpointName(baseName) {
     if (!baseName) return '';
-    const existing = new Set(this.state.endpoints.map(item => item.name.toLowerCase()));
-    if (!existing.has(baseName.toLowerCase())) return baseName;
+    const existing = new Set(this.state.endpoints.map(item => item.name));
+    if (!existing.has(baseName)) return baseName;
     let index = 2;
-    while (existing.has(`${baseName}-${index}`.toLowerCase())) index++;
+    while (existing.has(`${baseName}-${index}`)) index++;
     return `${baseName}-${index}`;
   }
   renderAddEndpointPanel(container) {
@@ -1377,7 +1335,7 @@ class SettingsUI {
       if (draft.type === 'deepl') payload.type = 'deepl';
       const response = await this.perform('add-endpoint', 'endpoint:add', payload, err);
       if (response) {
-        const createdName = response.data?.name || draft.name.trim().toLowerCase();
+        const createdName = response.data?.name || draft.name.trim();
         this.addingEndpoint = false;
         this.addDraft = null;
         this.addError = '';
@@ -1829,8 +1787,7 @@ class SettingsUI {
   }
   async selectEndpoint(direction, endpoint, model, error) {
     if (!endpoint) return;
-    if (direction !== 'fallback' && (this.busy.has('context:toggle') ||
-      this.busy.has(`setting:context${titleCase(direction)}MaxMessages`))) return;
+    if (direction !== 'fallback' && this.busy.has(`setting:context${titleCase(direction)}MaxMessages`)) return;
     this.clearTestResult(testKeyForDirection(direction));
     const response = await this.perform(`direction:${direction}`, 'endpoint:select', {
       direction, name: endpoint.name, model: endpoint.supportsModels ? (model ?? endpoint.models?.[0] ?? '') : ''

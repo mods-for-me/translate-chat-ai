@@ -2,6 +2,7 @@
 
 const { normalizeLanguageCode } = require('./utils/language-codes');
 const { DEFAULT_THINKING_CONFIG } = require('./core/reasoning/reasoning-controller');
+const { clampContextMaxMessages } = require('./managers/context-manager');
 
 const DefaultSettings = {
   enabled: true,
@@ -95,6 +96,16 @@ module.exports = function MigrateSettings(fromVersion, toVersion, settings) {
   delete migrated.context.maxMessages;
   delete migrated.context.enabled;
   delete migrated.cache.enabled;
+  for (const direction of ['receive', 'send']) {
+    const field = `${direction}MaxMessages`;
+    const savedField = `${direction}SavedMaxMessages`;
+    migrated.context[field] = clampContextMaxMessages(migrated.context[field]);
+    const saved = migrated.context[savedField];
+    const savedCount = typeof saved === 'string' && saved.trim() ? Number(saved) : saved;
+    if (Number.isInteger(savedCount) && (savedCount === -1 || savedCount >= 0)) {
+      migrated.context[savedField] = clampContextMaxMessages(savedCount);
+    }
+  }
   if (typeof migrated.context.includeOriginal !== 'boolean') {
     migrated.context.includeOriginal = DefaultSettings.context.includeOriginal;
   }

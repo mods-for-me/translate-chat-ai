@@ -5,6 +5,7 @@ const {
     assertActiveControl, getRemainingTime
 } = require('../../utils/request-timeout');
 const { normalizeLanguageCode, normalizeTranslationOptions } = require('../../utils/language-codes');
+const { CONTEXT_MAX_MESSAGES_LIMIT } = require('../../managers/context-manager');
 const { applyThinkingControl, DEFAULT_THINKING_MODE } = require('../reasoning/reasoning-controller');
 
 const AI_PROMPT = `As a veteran TERA player with extensive experience on the RU, EU, NA, KR, JP and TW servers, you are acting as a translation plugin assistant.
@@ -22,7 +23,7 @@ function buildTranslationPrompt(text, targetLang, sourceLang, contextOptions = {
     targetLang = normalizeLanguageCode(targetLang);
     sourceLang = normalizeLanguageCode(sourceLang);
     const contextHistory = Array.isArray(contextOptions.contextHistory)
-        ? contextOptions.contextHistory
+        ? contextOptions.contextHistory.slice(-CONTEXT_MAX_MESSAGES_LIMIT)
         : [];
     const includeContext = contextOptions.includeContext === true || contextHistory.length > 0;
     let prompt = '[Context: TERA in-game chat window]\n';

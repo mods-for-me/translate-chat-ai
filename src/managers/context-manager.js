@@ -1,12 +1,11 @@
 'use strict';
 
-const CONTEXT_MAX_MESSAGES_UNLIMITED = -1;
-const CONTEXT_MAX_MESSAGES_LIMIT = 100;
+const CONTEXT_MAX_MESSAGES_LIMIT = 2000;
 
 function clampContextMaxMessages(value) {
   const num = parseInt(value, 10);
   if (isNaN(num)) return 0;
-  if (num === CONTEXT_MAX_MESSAGES_UNLIMITED) return CONTEXT_MAX_MESSAGES_UNLIMITED;
+  if (num === -1) return CONTEXT_MAX_MESSAGES_LIMIT;
   return Math.max(0, Math.min(CONTEXT_MAX_MESSAGES_LIMIT, num));
 }
 
@@ -72,6 +71,7 @@ class ContextManager {
     this._entrySeq.set(entry, ++this._nextSeq);
     list.push(entry);
     this._trimHistory(list);
+    this._trimGlobalHistory();
     this._revision++;
   }
 
@@ -82,10 +82,6 @@ class ContextManager {
 
     const list = this.history.get(channelKey);
     if (!list || list.length === 0) return [];
-    if (maxMessages === CONTEXT_MAX_MESSAGES_UNLIMITED) {
-      return this._applyOriginalPolicy(list.slice());
-    }
-
     return this._applyOriginalPolicy(list.slice(-maxMessages));
   }
 
@@ -125,17 +121,19 @@ class ContextManager {
     }
 
     if (this._getStorageMaxMessages() === 0) {
-      if (this.history.size > 0) {
-        this.history.clear();
-        this._revision++;
-      }
+      this.clearAll();
       return;
     }
 
     let trimmed = false;
-    for (const list of this.history.values()) {
+    for (const [channelKey, list] of this.history) {
       if (this._trimHistory(list)) trimmed = true;
+      if (!list.length) {
+        this.history.delete(channelKey);
+        trimmed = true;
+      }
     }
+    if (this._trimGlobalHistory()) trimmed = true;
     if (trimmed) this._revision++;
   }
 
@@ -233,13 +231,6 @@ class ContextManager {
   }
 
   _getStorageMaxMessages() {
-    if (
-      this.config.receiveMaxMessages === CONTEXT_MAX_MESSAGES_UNLIMITED ||
-      this.config.sendMaxMessages === CONTEXT_MAX_MESSAGES_UNLIMITED
-    ) {
-      return CONTEXT_MAX_MESSAGES_UNLIMITED;
-    }
-
     return Math.max(this.config.receiveMaxMessages, this.config.sendMaxMessages);
   }
 
@@ -259,8 +250,6 @@ class ContextManager {
 
   _trimHistory(list) {
     const maxMessages = this._getStorageMaxMessages();
-    if (maxMessages === CONTEXT_MAX_MESSAGES_UNLIMITED) return false;
-
     let removed = false;
     while (list.length > maxMessages) {
       list.shift();
@@ -268,6 +257,26 @@ class ContextManager {
     }
     return removed;
   }
+
+  _trimGlobalHistory() {
+    let excess = this.getStats().totalMessages - CONTEXT_MAX_MESSAGES_LIMIT;
+    const trimmed = excess > 0;
+    while (excess > 0) {
+      let oldestChannel;
+      let oldestList;
+      for (const [channelKey, list] of this.history) {
+        if (!list.length) continue;
+        if (!oldestList || this._entrySeq.get(list[0]) < this._entrySeq.get(oldestList[0])) {
+          oldestChannel = channelKey;
+          oldestList = list;
+        }
+      }
+      oldestList.shift();
+      if (!oldestList.length) this.history.delete(oldestChannel);
+      excess--;
+    }
+    return trimmed;
+  }
 }
 
-module.exports = { ContextManager, clampContextMaxMessages };
+module.exports = { ContextManager, CONTEXT_MAX_MESSAGES_LIMIT, clampContextMaxMessages };

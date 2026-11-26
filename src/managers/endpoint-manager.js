@@ -13,7 +13,7 @@
 
 const request = require('node-fetch');
 const { getEngine, listBuiltinEngines } = require('../core/translation-service');
-const { clampContextMaxMessages } = require('./context-manager');
+const { CONTEXT_MAX_MESSAGES_LIMIT, clampContextMaxMessages } = require('./context-manager');
 
 const CHROME_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 
@@ -34,7 +34,7 @@ function freezeBuiltinValue(value) {
 }
 
 function isSavedContextMaxMessages(value) {
-    return Number.isInteger(value) && (value === -1 || (value >= 0 && value <= 100));
+    return Number.isInteger(value) && value >= 0 && value <= CONTEXT_MAX_MESSAGES_LIMIT;
 }
 
 /**
@@ -77,6 +77,7 @@ class EndpointManager {
         // Load from settings
         this._loadFromSettings();
         const builtinConfigChanged = this._registerBuiltinEndpoints();
+        const directionNamesChanged = this._normalizeSavedDirectionNames();
         let typedConfigChanged = false;
         for (const config of [this.receiveConfig, this.sendConfig, this.fallbackConfig]) {
             if (this.getEndpoint(config.endpoint)?.type === 'deepl' && config.model) {
@@ -85,7 +86,7 @@ class EndpointManager {
             }
         }
 
-        if (this._hasPersistedRemoteModels || builtinConfigChanged || typedConfigChanged) {
+        if (this._hasPersistedRemoteModels || builtinConfigChanged || directionNamesChanged || typedConfigChanged) {
             this._saveToSettings();
         }
     }
@@ -195,6 +196,24 @@ class EndpointManager {
         }
     }
 
+    _normalizeSavedDirectionNames() {
+        let changed = false;
+        for (const config of [this.receiveConfig, this.sendConfig, this.fallbackConfig]) {
+            if (typeof config.endpoint !== 'string' || config.endpoint === 'google') continue;
+            const trimmedName = config.endpoint.trim();
+            if (!trimmedName) continue;
+            const normalizedName = trimmedName.toLowerCase();
+            // Resolve saved references with the old lookup order before making live custom lookups exact.
+            const endpoint = this.endpoints.get(trimmedName) || this.endpoints.get(normalizedName) ||
+                Array.from(this.endpoints.values()).find(item => item.name.toLowerCase() === normalizedName);
+            if (endpoint && config.endpoint !== endpoint.name) {
+                config.endpoint = endpoint.name;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     /**
      * Save endpoint configuration to module settings
      * @private
@@ -233,7 +252,8 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        let normalizedName = endpointName.trim().toLowerCase();
+        let normalizedName = endpointName.trim();
+        if (normalizedName.toLowerCase() === 'google') normalizedName = 'google';
         const endpoint = normalizedName === 'google' ? null : this.getEndpoint(endpointName);
 
         // Validate endpoint exists (google is built-in)
@@ -416,10 +436,10 @@ class EndpointManager {
         }
 
         // Normalize name
-        const normalizedName = name.trim().toLowerCase();
+        const normalizedName = name.trim();
 
         // Check if it is a reserved name
-        if (normalizedName === 'google') {
+        if (normalizedName.toLowerCase() === 'google') {
             return { success: false, message: 'endpointNameReserved' };
         }
         if (listBuiltinEngines().some(engine => isBuiltinEndpointName(normalizedName, engine.builtin.name))) {
@@ -479,9 +499,9 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        let normalizedName = name.trim().toLowerCase();
+        let normalizedName = name.trim();
 
-        if (normalizedName === 'google') {
+        if (normalizedName.toLowerCase() === 'google') {
             return { success: false, message: 'endpointNameReserved' };
         }
 
@@ -587,8 +607,8 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        let normalizedName = name.trim().toLowerCase();
-        if (normalizedName === 'google') {
+        let normalizedName = name.trim();
+        if (normalizedName.toLowerCase() === 'google') {
             return { success: false, message: 'builtinEndpointNoModels' };
         }
         const endpoint = this.getEndpoint(name);
@@ -624,8 +644,8 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        let normalizedName = name.trim().toLowerCase();
-        if (normalizedName === 'google') {
+        let normalizedName = name.trim();
+        if (normalizedName.toLowerCase() === 'google') {
             return { success: false, message: 'builtinEndpointNoModels' };
         }
 
@@ -714,8 +734,8 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        let normalizedName = name.trim().toLowerCase();
-        if (normalizedName === 'google') {
+        let normalizedName = name.trim();
+        if (normalizedName.toLowerCase() === 'google') {
             return { success: false, message: 'builtinEndpointNoModels' };
         }
 
@@ -761,8 +781,8 @@ class EndpointManager {
             return { success: false, message: 'endpointNameRequired' };
         }
 
-        let normalizedName = name.trim().toLowerCase();
-        if (normalizedName === 'google') {
+        let normalizedName = name.trim();
+        if (normalizedName.toLowerCase() === 'google') {
             return { success: false, message: 'builtinEndpointNoModels' };
         }
 
@@ -927,9 +947,10 @@ class EndpointManager {
     getEndpoint(name) {
         if (typeof name !== 'string' || !name.trim()) return null;
         const trimmedName = name.trim();
-        const normalizedName = trimmedName.toLowerCase();
-        return this.endpoints.get(trimmedName) || this.endpoints.get(normalizedName) ||
-            Array.from(this.endpoints.values()).find(endpoint => endpoint.name.toLowerCase() === normalizedName) || null;
+        const exact = this.endpoints.get(trimmedName);
+        if (exact) return exact;
+        const builtin = this.endpoints.get(trimmedName.toLowerCase());
+        return builtin?.builtin === true ? builtin : null;
     }
 
     getProviderId(nameOrEndpoint) {
@@ -968,6 +989,12 @@ class EndpointManager {
             if (direction !== 'receive' && direction !== 'send') continue;
             const field = `${direction}MaxMessages`;
             const savedField = `${direction}SavedMaxMessages`;
+            context[field] = clampContextMaxMessages(context[field]);
+            const saved = context[savedField];
+            const savedCount = typeof saved === 'string' && saved.trim() ? Number(saved) : saved;
+            if (Number.isInteger(savedCount) && (savedCount === -1 || savedCount >= 0)) {
+                context[savedField] = clampContextMaxMessages(savedCount);
+            }
             if (this.supportsContext(this[`${direction}Config`].endpoint)) {
                 if (isSavedContextMaxMessages(context[savedField])) context[field] = context[savedField];
                 delete context[savedField];

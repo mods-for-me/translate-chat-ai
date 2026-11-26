@@ -6,6 +6,7 @@ const { SUPPORTED_INTERFACE_LANGUAGES, baseMessages } = require('./managers/i18n
 const { normalizeLanguageCode } = require('./utils/language-codes');
 const { handleTranslationError } = require('./utils/error-handler');
 const { getThinkingCapability, DEFAULT_THINKING_MODE } = require('./core/reasoning/reasoning-controller');
+const { CONTEXT_MAX_MESSAGES_LIMIT } = require('./managers/context-manager');
 
 const DONATION_ADDRESS = '0x2548cf7cE5d6336D7160C336Ed3F5b2247aE25e6';
 const DIRECTIONS = ['receive', 'send', 'fallback'];
@@ -34,7 +35,7 @@ for (const direction of DIRECTIONS) {
   const title = direction[0].toUpperCase() + direction.slice(1);
   SETTINGS_SCHEMA[`thinking${title}Mode`] = { path: `thinking.${direction}Mode`, type: 'thinking', default: DEFAULT_THINKING_MODE, error: () => 'thinkingModeInvalid' };
   if (direction !== 'fallback') {
-    SETTINGS_SCHEMA[`context${title}MaxMessages`] = { path: `context.${direction}MaxMessages`, type: 'context', default: 0, validate: value => value === -1 || (Number.isInteger(value) && value >= 0 && value <= 100), error: () => 'contextSizeRange' };
+    SETTINGS_SCHEMA[`context${title}MaxMessages`] = { path: `context.${direction}MaxMessages`, type: 'context', default: 0, validate: value => Number.isInteger(value) && value >= 0 && value <= CONTEXT_MAX_MESSAGES_LIMIT, error: () => 'contextSizeRange' };
   }
 }
 SETTINGS_SCHEMA.contextIncludeOriginal = { path: 'context.includeOriginal', type: 'boolean', default: true };
@@ -410,12 +411,12 @@ class SettingsService extends EventEmitter {
     if (schema.type === 'context' && typeof input === 'string') {
       const text = input.trim().toLowerCase();
       if (['off', 'false', 'disabled', 'disable', 'none', '关闭', '關閉'].includes(text)) return 0;
-      if (['unlimited', 'infinite', 'infinity', 'all', '无限', '不限'].includes(text)) return -1;
+      if (['unlimited', 'infinite', 'infinity', 'all', '无限', '不限'].includes(text)) return CONTEXT_MAX_MESSAGES_LIMIT;
     }
     if ((typeof input !== 'number' && typeof input !== 'string') || (typeof input === 'string' && !input.trim())) this._invalid(schema.error(), input);
     const value = Number(input);
     if (!Number.isFinite(value)) this._invalid(schema.error(), input);
-    return value;
+    return schema.type === 'context' && value === -1 ? CONTEXT_MAX_MESSAGES_LIMIT : value;
   }
 
   async _applyRuntime(key, schema, value) {
