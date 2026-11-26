@@ -512,7 +512,7 @@ class TranslationService {
     }
 
     /**
-     * Translate using Google (primary: GTX API, fallback: Dictionary API)
+     * Translate using the Google GTX API
      * @private
      */
     async _translateWithGoogle(text, targetLang, sourceLang, control = null) {
@@ -530,17 +530,6 @@ class TranslationService {
      */
     async _googleGTX(text, targetLang, sourceLang, control = null) {
         return getEngine('google').gtx({
-            text, targetLang, sourceLang, control,
-            logApiPayload: this.apiLogEnabled ? this._logApiPayload.bind(this) : undefined
-        });
-    }
-
-    /**
-     * Google Dictionary API (fallback)
-     * @private
-     */
-    async _googleDict(text, targetLang, sourceLang, control = null) {
-        return getEngine('google').dict({
             text, targetLang, sourceLang, control,
             logApiPayload: this.apiLogEnabled ? this._logApiPayload.bind(this) : undefined
         });

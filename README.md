@@ -26,7 +26,7 @@ Start Toolbox in **GUI mode** to open the local settings window and manage confi
 ## Description
 
 *   **Google Translate**:
-    *   Google remains the default and uses the existing GTX/Dict interfaces.
+    *   Google remains the default and uses only the GTX interface.
 
 *   **Built-in Free Interfaces**:
     *   Bilibili, Microsoft, Lara, Alibaba, Yandex and Doubao can be selected without adding an API key.

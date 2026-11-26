@@ -1,8 +1,9 @@
 'use strict';
 
+const { setImmediate } = require('timers');
 const {
     requestWithTimeout, CHROME_USER_AGENT, ensureControl, assertActiveControl,
-    getRemainingTime, isCancelledError, createApiLogger, reportApiFailure,
+    getRemainingTime, createApiLogger, reportApiFailure,
     readJSONResponse, runWithTimeout, createCancelledError
 } = require('../../utils/request-timeout');
 const { toGoogleLanguageCode } = require('../../utils/language-codes');
@@ -54,7 +55,7 @@ function readErrorBody(response, control, log, errorReads, release) {
         },
         done: null
     };
-    // Consume once in the existing budget, without holding up the Dict request.
+    // Consume once in the existing budget, without delaying configured fallback.
     // The local stop promise also works when AbortController is unavailable.
     read.done = runWithTimeout(diagnosticControl => {
         let originalTimeout;
@@ -135,40 +136,6 @@ async function gtx({ text, targetLang, sourceLang = 'auto', control, logApiPaylo
     }
 }
 
-async function dict({ text, targetLang, sourceLang = 'auto', control, logApiPayload }, errorReads) {
-    const log = createApiLogger(logApiPayload, { provider: 'Google Dict' });
-    try {
-        control = ensureControl(control);
-        const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${toGoogleLanguageCode(sourceLang)}&tl=${toGoogleLanguageCode(targetLang)}&q=${encodeURIComponent(text)}`;
-        log('Request', { body: { client: 'dict-chrome-ex', sl: toGoogleLanguageCode(sourceLang), tl: toGoogleLanguageCode(targetLang), q: text } });
-        let errorResponse;
-        let releaseErrorResponse;
-        const result = await requestWithTimeout(url, {
-            headers: { 'User-Agent': CHROME_USER_AGENT }
-        }, getRemainingTime(control), async (response, release) => {
-            assertActiveControl(control);
-            if (!response.ok) {
-                if (typeof logApiPayload !== 'function') throw googleHTTPError('Google Dict', response);
-                errorResponse = response;
-                releaseErrorResponse = release;
-                return null;
-            }
-            const data = await readGoogleResponse(response, control, log);
-            if (Array.isArray(data)) return data[0] || '';
-            if (Array.isArray(data?.sentences)) return data.sentences.map(sentence => sentence.trans).join('');
-            throw new Error('Invalid Google Dict response');
-        }, control);
-        if (errorResponse) {
-            readErrorBody(errorResponse, control, log, errorReads, releaseErrorResponse);
-            throw googleHTTPError('Google Dict', errorResponse);
-        }
-        assertActiveControl(control);
-        return result;
-    } catch (error) {
-        throw reportApiFailure(log, error, control);
-    }
-}
-
 async function translate(options) {
     let control;
     try {
@@ -178,18 +145,12 @@ async function translate(options) {
     }
     const errorReads = new Set();
     try {
-        try {
-            const result = await gtx({ ...options, control }, errorReads);
-            assertActiveControl(control);
-            return result;
-        } catch (error) {
-            assertActiveControl(control);
-            if (isCancelledError(error)) throw error;
-        }
-        const result = await dict({ ...options, control }, errorReads);
+        const result = await gtx({ ...options, control }, errorReads);
         assertActiveControl(control);
         return result;
     } finally {
+        // Let already-arrived response data settle; never wait for more body data.
+        if (errorReads.size) await new Promise(resolve => setImmediate(resolve));
         // Waiting for these stopped diagnostics never waits for their body reader.
         await Promise.all([...errorReads].map(read => { read.stop(); return read.done; }));
     }
@@ -202,6 +163,5 @@ module.exports = {
     supportsModels: false,
     mapLanguageCode: toGoogleLanguageCode,
     translate,
-    gtx,
-    dict
+    gtx
 };

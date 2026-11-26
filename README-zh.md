@@ -25,7 +25,7 @@ TERA 聊天翻译插件。支持 Google 翻译（默认）、B 站、微软、La
 ## 说明
 
 *   **Google 翻译**：
-    *   默认使用 Google，沿用现有 GTX／Dict 接口。
+    *   默认使用 Google，只使用 GTX 接口。
 
 *   **内置免费接口**：
     *   可直接选择 B 站、微软、Lara、阿里、Yandex、豆包，无需添加密钥。
