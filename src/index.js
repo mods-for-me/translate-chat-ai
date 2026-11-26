@@ -12,11 +12,10 @@ const { TranslationService, AVAILABLE_LANGUAGES } = require('./core/translation-
 const ChatHooks = require('./core/chat-hooks');
 const CommandHandler = require('./command');
 const GuiHost = require('./gui-host');
-const { SettingsService } = require('./settings-service');
+const { SettingsService, installSettingsPersistence } = require('./settings-service');
 const { defaultCacheManager } = require('./managers/cache-manager');
 const { ContextManager } = require('./managers/context-manager');
 const { normalizeLanguageCode } = require('./utils/language-codes');
-const { installSettingsPersistence } = require('./utils/settings-persistence');
 const { DEFAULT_THINKING_CONFIG } = require('./core/reasoning/reasoning-controller');
 
 module.exports = class Translator {

@@ -27,7 +27,7 @@
         "src/core/reasoning/reasoning-controller.js": "cc76ff592118a04184af7e203f22545bcc246c05f14b544f2bb52f73c622e41f",
         "src/core/translation-service.js": "d586f620178cfc8610982d63be9e5899f1c1b976f35ac212ce1b165c8be09ccb",
         "src/gui-host.js": "1863eefdcaa34306f91005320ecab247eddfb7766d19d5c1c294902494b478e4",
-        "src/index.js": "79d88dcdd7ef9a5ce003f571b7cf5af3d9e4b3b20c9c2ed0027cec110dbf52d4",
+        "src/index.js": "342f1655e2f176c20e100747c6552af015c291cb5ed9dd13bd691c81b2aaed8e",
         "src/lang/de.json": "403446563716771abb4950de8aaa411f5a9720d3881c4a5bcca6f2be7ffb54e6",
         "src/lang/en.json": "d0e348d2f75602e838bfe1e1b8bf7b83d278cfc809c5d371c407c81e079106e8",
         "src/lang/es.json": "a6b7ed68162a5c96f7f3329201c4dd94237f8e44fa4cbcbf1f34e2f60c54b358",
@@ -41,14 +41,13 @@
         "src/managers/endpoint-manager.js": "146e23916b8f6dc0d4d785433cc28965fe58f795b1229e76a485255b929d87b4",
         "src/managers/i18n-manager.js": "8d0f2d1c24942812158faa24dcab54fe7db9584125d59ca96ca3e0c82f93f65b",
         "src/setting_migration.js": "6a1bace54a321815840d2681642e395f113a1b36f8d702802fca006435549cdf",
-        "src/settings-service.js": "bdb9b205925e549cd8ae0c72ae0c164b240e0fc348584c1cbba53105b9e3ca37",
+        "src/settings-service.js": "82db8c9673dd746be33721e9de20c421c3792dc9b31deca80feabad92ec41ce7",
         "src/ui/app.js": "653bf0c30bc466dcbfe00f3bcd1f8dd0870dfb5526ce5a6243f455cd880b6e8e",
         "src/ui/index.html": "c585140bc1612948e8bafdffaf454bc30fd6d17119de12226c700baad8e0d6c8",
         "src/ui/styles.css": "6896a92846f0577af6943018ea5ce220cbb5b7fa4366cfb468cc2cade76adc12",
         "src/utils/error-handler.js": "55f27f0ede6597d2538fadbca3a723dc50f5bcc7c93d23ee8096f45572fbaa9a",
         "src/utils/language-codes.js": "bf2846d09136e0e4644a98f1de251493c1b886867d1db48126265778aac8c43a",
         "src/utils/normalize.js": "54eb83ca3e15898f72091ba6bac1c8067972a2c03145ff72647de362175d9efa",
-        "src/utils/request-timeout.js": "f6f49aff37aa990a52ff2a08b13dc9d33cce9e0c09fcbc656539c76ec06bbc16",
-        "src/utils/settings-persistence.js": "c4c3e93bba15f1534b965cc8a91f2203b49283e47075728e84d34adfc3899cd4"
+        "src/utils/request-timeout.js": "f6f49aff37aa990a52ff2a08b13dc9d33cce9e0c09fcbc656539c76ec06bbc16"
     }
 }
