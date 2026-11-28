@@ -124,7 +124,6 @@ class ChatHooks {
         this.onLeaveGame = () => {
             this.sessionId++;
             this.queueManager.cancelAll(createCancelledError('Left game'));
-            this.queueManager.clearEchoWaits({ release: false });
             this.privateChannels.clear();
             this.privateChannelRevisions.clear();
             if (this.contextManager) this.contextManager.clearAll();
@@ -213,13 +212,7 @@ class ChatHooks {
             const own = packet === 'S_PRIVATE_CHAT'
                 ? !!this.mod.game.me.name && event.authorName === this.mod.game.me.name
                 : this.mod.game.me.is(event.gameId);
-            if (own) {
-                const routeKey = this._getEchoRoute(packet, event, this.sessionId);
-                if (routeKey && this.queueManager.acceptEcho(routeKey, event.message,
-                    { packet, version, event: { ...event } }) === true) return false;
-                return;
-            }
-            if (!this.mod.settings.enabled) return;
+            if (own || !this.mod.settings.enabled) return;
             return this._handleIncoming(event, packet, version);
         };
 
@@ -296,31 +289,6 @@ class ChatHooks {
         if (packet !== 'C_CHAT' || !Number.isInteger(event?.channel)) return null;
         const slot = event.channel - PRIVATE_CHANNEL_OFFSET;
         return slot >= 0 && slot < TOOLBOX_PRIVATE_CHANNEL_INDEX ? slot : null;
-    }
-
-    _getEchoRoute(packet, event, sessionId, privateChannel = null) {
-        let object;
-        if (packet === 'C_WHISPER' || packet === 'S_WHISPER') {
-            object = packet === 'C_WHISPER' ? event.target : event.recipient;
-            if (typeof object !== 'string' || !object) return null;
-            object = object.toLowerCase();
-            packet = 'S_WHISPER';
-        } else if (packet === 'C_CHAT' || packet === 'S_CHAT' || packet === 'S_PRIVATE_CHAT') {
-            if (!Number.isInteger(event.channel)) return null;
-            object = event.channel >>> 0;
-            if (packet === 'C_CHAT') {
-                if (object >= PRIVATE_CHANNEL_OFFSET && object <= PRIVATE_CHANNEL_OFFSET + TOOLBOX_PRIVATE_CHANNEL_INDEX) {
-                    object = privateChannel ? privateChannel.channelId : this.privateChannels.get(object - PRIVATE_CHANNEL_OFFSET);
-                    if (object === undefined || object === null) return null;
-                    packet = 'S_PRIVATE_CHAT';
-                } else {
-                    packet = 'S_CHAT';
-                }
-            }
-        } else {
-            return null;
-        }
-        return JSON.stringify([sessionId, packet, object]);
     }
 
     _getContextHistory(channelKey, direction) {
@@ -400,7 +368,7 @@ class ChatHooks {
         if (direction === 'receive') {
             task.onOriginal = () => this._replayPacket(task);
         }
-        task.onSuccess = (result, meta, timing) => this._completeTask(task, result, meta, timing);
+        task.onSuccess = (result, meta) => this._completeTask(task, result, meta);
         task.onFailure = (error, meta) => {
             if (!this._canProcess(task)) return;
             const recorded = this._recordOutcome(task, { error, ...meta });
@@ -468,7 +436,7 @@ class ChatHooks {
         });
     }
 
-    _completeTask(task, result, meta, timing = {}) {
+    _completeTask(task, result, meta) {
         if (!this._canProcess(task)) return;
         result = this._recordOutcome(task, { result, ...meta });
         const sameText = result.provider === 'Skip' || result.text === task.sanitized;
@@ -494,28 +462,9 @@ class ChatHooks {
         const outgoing = task.direct || sameText ? { ...task.event } : {
             ...task.event, message: `<FONT>${result.text}</FONT>`
         };
-        const showOriginal = () => {
-            if (this._isTaskSessionActive(task) && !task.direct && !sameText) {
-                try {
-                    this.mod.command.message(`(${provider}) ${task.sanitized}`);
-                } catch (error) {
-                    if (this._isTaskSessionActive(task)) throw error;
-                }
-            }
-        };
-        const routeKey = this._getEchoRoute(task.packet, outgoing, task.sessionId, task.privateChannel);
-        let echoWait = null;
         try {
-            if (routeKey) {
-                echoWait = this.queueManager.registerEchoWait(task.channelKey, {
-                    routeKey, message: outgoing.message, deadlineAt: timing.deadlineAt,
-                    onOriginal: showOriginal,
-                    onEcho: packetData => this._replayPacket(task, packetData)
-                });
-            }
             this._sendPacket(task, outgoing);
         } catch (error) {
-            if (echoWait !== null) this.queueManager.cancelEchoWait(echoWait);
             if (this._isTaskSessionActive(task)) {
                 if (isCancelledError(error) && !this._isTaskPrivateChannelActive(task)) {
                     this.mod.command.message(this.i18n.t('translationQueueCancelled', 1));
@@ -525,18 +474,20 @@ class ChatHooks {
             }
             return;
         }
-        if (!this._isTaskSessionActive(task)) {
-            if (echoWait !== null) this.queueManager.cancelEchoWait(echoWait);
-            return;
-        }
+        if (!this._isTaskSessionActive(task)) return;
         try {
             if (!this.disposing && this._isContextEnabled() && task.sanitized) {
                 this.contextManager.addMessage(task.contextKey, task.senderName, sameText ? task.sanitized : result.text, true,
                     sameText ? null : task.sanitized);
             }
         } finally {
-            if (echoWait !== null) this.queueManager.confirmEchoWait(echoWait);
-            else showOriginal();
+            if (this._isTaskSessionActive(task) && !task.direct && !sameText) {
+                try {
+                    this.mod.command.message(`(${provider}) ${task.sanitized}`);
+                } catch (error) {
+                    if (this._isTaskSessionActive(task)) throw error;
+                }
+            }
         }
     }
 
@@ -549,10 +500,10 @@ class ChatHooks {
         }
     }
 
-    _replayPacket(task, packetData = task) {
+    _replayPacket(task) {
         if (!this._isTaskSessionActive(task)) return;
         try {
-            this._sendPacket(packetData, { ...packetData.event });
+            this._sendPacket(task, { ...task.event });
         } catch (error) {
             if (this._isTaskSessionActive(task)) throw error;
         }

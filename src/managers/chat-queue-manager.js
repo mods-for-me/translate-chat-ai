@@ -30,8 +30,6 @@ class ChatQueueManager {
     this._cancelDepth = 0;
     this._deferredLanes = new Set();
     this._drainingDeferred = false;
-    this._echoWaits = new Map();
-    this._expiredEchoSignatures = new Set();
     this._disposeCallbacks = [];
     this._disposeFinishing = false;
     this._disposeComplete = false;
@@ -41,7 +39,7 @@ class ChatQueueManager {
     const lanes = this._lanes[direction];
     let lane = lanes.get(channelKey);
     if (!lane) {
-      lane = { direction, channelKey, jobs: [], echoWaits: [], flushing: false, echoFlushing: false, flushDeferred: false };
+      lane = { direction, channelKey, jobs: [], flushing: false, flushDeferred: false };
       lanes.set(channelKey, lane);
     }
     return lane;
@@ -94,98 +92,6 @@ class ChatQueueManager {
     return job.admissionFailed ? null : true;
   }
 
-  registerEchoWait(channelKey, { routeKey, message, deadlineAt, onOriginal, onEcho } = {}) {
-    if (this._disposed || typeof routeKey !== 'string' || !routeKey || typeof message !== 'string' ||
-        !Number.isFinite(deadlineAt) || typeof onEcho !== 'function') return null;
-    const signature = JSON.stringify([routeKey, message]);
-    if (this._expiredEchoSignatures.has(signature)) return null;
-    const lane = this._getLane('send', channelKey);
-    const token = Symbol('chat echo');
-    const wait = {
-      token, lane, signature, routeKey, message, deadlineAt, onOriginal, onEcho,
-      confirmed: false, cancelled: false, state: 'provisional', timer: null, hasPacket: false,
-      packetData: null, originalAttempted: false, acceptFrame: null
-    };
-    this._echoWaits.set(token, wait);
-    lane.echoWaits.push(wait);
-    return token;
-  }
-
-  confirmEchoWait(token) {
-    const wait = this._echoWaits.get(token);
-    if (!wait || wait.confirmed || wait.state === 'cancelled') return false;
-    wait.confirmed = true;
-    if (wait.hasPacket) {
-      wait.state = 'ready';
-    } else if (this._expiredEchoSignatures.has(wait.signature) || wait.deadlineAt <= this.now()) {
-      this._expireEchoWait(wait);
-      return true;
-    } else {
-      wait.state = 'waiting';
-      wait.timer = this.setTimer(() => this._expireEchoWait(wait), wait.deadlineAt - this.now());
-    }
-    this._flushEcho(wait.lane);
-    return true;
-  }
-
-  cancelEchoWait(token) {
-    const wait = this._echoWaits.get(token);
-    if (!wait) return false;
-    this._stopEchoTimer(wait);
-    wait.cancelled = true;
-    wait.state = 'cancelled';
-    this._flushEcho(wait.lane);
-    return true;
-  }
-
-  acceptEcho(routeKey, message, packetData) {
-    if (this._disposed) return false;
-    // Enforce the absolute deadline even when the timer callback is delayed.
-    for (const wait of [...this._echoWaits.values()]) {
-      if (wait.confirmed && wait.state === 'waiting' && wait.deadlineAt <= this.now()) this._expireEchoWait(wait);
-    }
-    const signature = JSON.stringify([routeKey, message]);
-    if (this._expiredEchoSignatures.has(signature)) return false;
-    const wait = [...this._echoWaits.values()].find(item => item.signature === signature &&
-      !item.hasPacket && (item.state === 'waiting' || item.state === 'provisional'));
-    if (!wait || wait.deadlineAt <= this.now()) return false;
-    wait.hasPacket = true;
-    wait.packetData = packetData;
-    this._stopEchoTimer(wait);
-    if (wait.confirmed) wait.state = 'ready';
-    const frame = { nativeFallback: false };
-    wait.acceptFrame = frame;
-    this._flushEcho(wait.lane);
-    wait.acceptFrame = null;
-    return !frame.nativeFallback;
-  }
-
-  clearEchoWaits({ release = false } = {}) {
-    const batches = [];
-    for (const lane of this._lanes.send.values()) {
-      const waits = lane.echoWaits.splice(0);
-      for (const wait of waits) {
-        this._stopEchoTimer(wait);
-        this._echoWaits.delete(wait.token);
-        wait.state = 'released';
-      }
-      batches.push({ lane, waits });
-    }
-    this._expiredEchoSignatures.clear();
-    this._cancelDepth++;
-    try {
-      if (release) {
-        for (const { waits } of batches) {
-          for (const wait of waits) this._deliverEcho(wait, wait.confirmed && !wait.cancelled);
-        }
-      }
-    } finally {
-      this._cancelDepth--;
-      for (const { lane } of batches) this._flush(lane);
-      this._drainDeferredLanes();
-    }
-  }
-
   cancelWhere(predicate, reason) {
     const counts = { receive: 0, send: 0 };
     const jobs = [];
@@ -226,7 +132,6 @@ class ChatQueueManager {
       else this._disposeCallbacks.push(onReleased);
     }
     this._disposed = true;
-    for (const wait of this._echoWaits.values()) this._stopEchoTimer(wait);
     this._cancelDepth++;
     try {
       return this.cancelAll(createCancelledError('Translation queue disposed'));
@@ -244,7 +149,6 @@ class ChatQueueManager {
     try {
       // A display callback may dispose the queue. Its current packet must finish
       // before releasing successors or invalidating the hook's replay session.
-      this.clearEchoWaits({ release: true });
       for (const lanes of Object.values(this._lanes)) {
         for (const lane of [...lanes.values()]) this._flush(lane);
       }
@@ -261,7 +165,7 @@ class ChatQueueManager {
   _hasActiveFlush() {
     for (const lanes of Object.values(this._lanes)) {
       for (const lane of lanes.values()) {
-        if (lane.flushing || lane.echoFlushing || lane.flushDeferred) return true;
+        if (lane.flushing || lane.flushDeferred) return true;
       }
     }
     return false;
@@ -374,8 +278,7 @@ class ChatQueueManager {
     try {
       while (this._isLaneCurrent(lane) && lane.jobs.length) {
         const job = lane.jobs[0];
-        if (lane.direction === 'receive' && !job.originalAttempted &&
-            (job.status !== 'pending' || lane.jobs.length === 1)) {
+        if (lane.direction === 'receive' && !job.originalAttempted) {
           const originalError = this._showJobOriginal(job);
           if (originalError && job.admitting && !job.started) {
             job.admissionFailed = true;
@@ -402,9 +305,8 @@ class ChatQueueManager {
           lane.jobs.shift();
           job.status = 'committed';
           const { task, success, result, error, meta } = job;
-          const timing = Object.freeze({ deadlineAt: job.deadlineAt });
           this._releaseJob(job);
-          this._call(success ? task.onSuccess : task.onFailure, success ? result : error, meta, timing);
+          this._call(success ? task.onSuccess : task.onFailure, success ? result : error, meta);
           continue;
         }
         if (lane.direction === 'send' && !job.started) {
@@ -416,7 +318,6 @@ class ChatQueueManager {
     } finally {
       lane.flushing = false;
     }
-    this._flushEcho(lane);
     this._deleteEmptyLane(lane);
     this._finishDispose();
   }
@@ -447,67 +348,8 @@ class ChatQueueManager {
     });
   }
 
-  _stopEchoTimer(wait) {
-    if (wait.timer !== null) this.clearTimer(wait.timer);
-    wait.timer = null;
-  }
-
-  _expireEchoWait(wait) {
-    if (!this._echoWaits.has(wait.token) || !wait.confirmed || wait.hasPacket || wait.state === 'cancelled') return;
-    this._expiredEchoSignatures.add(wait.signature);
-    const lanes = new Set();
-    for (const item of this._echoWaits.values()) {
-      if (item.signature !== wait.signature || item.hasPacket || item.state === 'cancelled') continue;
-      this._stopEchoTimer(item);
-      if (item.confirmed) item.state = 'expired';
-      lanes.add(item.lane);
-    }
-    for (const lane of lanes) this._flushEcho(lane);
-  }
-
-  _deliverEcho(wait, showOriginal) {
-    if (showOriginal && !wait.originalAttempted) {
-      wait.originalAttempted = true;
-      this._callDisplay(wait.onOriginal, 'Outgoing original hint could not be displayed');
-    }
-    if (!wait.hasPacket) return false;
-    const error = this._callDisplay(wait.onEcho, 'Captured chat echo could not be delivered', wait.packetData);
-    if (error && wait.acceptFrame) {
-      wait.acceptFrame.nativeFallback = true;
-      this._deferFlush(wait.lane);
-      return true;
-    }
-    return false;
-  }
-
-  _flushEcho(lane) {
-    if (!this._isLaneCurrent(lane) || lane.flushDeferred || lane.echoFlushing) return;
-    if (this._cancelDepth) {
-      this._deferredLanes.add(lane);
-      return;
-    }
-    lane.echoFlushing = true;
-    try {
-      while (this._isLaneCurrent(lane) && lane.echoWaits.length) {
-        const wait = lane.echoWaits[0];
-        if (wait.state !== 'ready' && wait.state !== 'expired' && wait.state !== 'cancelled') break;
-        lane.echoWaits.shift();
-        this._echoWaits.delete(wait.token);
-        this._stopEchoTimer(wait);
-        const showOriginal = wait.state !== 'cancelled';
-        wait.state = 'released';
-        if (this._deliverEcho(wait, showOriginal)) break;
-      }
-    } finally {
-      lane.echoFlushing = false;
-    }
-    this._deleteEmptyLane(lane);
-    this._finishDispose();
-  }
-
   _deleteEmptyLane(lane) {
-    if (this._isLaneCurrent(lane) && !lane.jobs.length && !lane.echoWaits.length &&
-        !lane.flushing && !lane.echoFlushing && !lane.flushDeferred) {
+    if (this._isLaneCurrent(lane) && !lane.jobs.length && !lane.flushing && !lane.flushDeferred) {
       this._lanes[lane.direction].delete(lane.channelKey);
     }
   }
