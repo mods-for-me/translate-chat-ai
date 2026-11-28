@@ -13,6 +13,10 @@ TERA 聊天双向翻译插件，支持独立配置接收、发送与备用翻译
 - [TERA Toolbox beta (tera-private-toolbox)](https://github.com/tera-private-toolbox/tera-toolbox/tree/beta)
 - [TERA Toolbox beta (mods-for-me)](https://github.com/mods-for-me/tera-toolbox)
 
+需要使用 Toolbox GUI 模式，不支持 CLI 模式。
+
+## 界面预览
+
 ![设置界面](https://raw.githubusercontent.com/mods-for-me/translate-chat-ai/main/img/zh.jpg)
 
 ---
@@ -43,13 +47,13 @@ TERA 聊天双向翻译插件，支持独立配置接收、发送与备用翻译
 
 - 内置 7 种免费翻译接口：**Google、Bilibili Index、Microsoft、Lara、Alibaba、Yandex、Doubao**。
 - Bilibili Index 为 B 站免费 LLM 翻译模型，提供 2B、9B、35B 三个规格。
-- 支持自定义添加兼容 OpenAI 格式的 AI 接口，以及 DeepL API Free / Pro 接口。
+- 支持自定义添加兼容 OpenAI 格式的 AI 接口，以及 DeepL API Free / Pro 接口。收发与备用接口可独立选择。
 - 思考模式控件按接口和模型的支持情况显示，未知模型自动隐藏。
 
 ### 上下文与思考
 
-- 自定义 AI、Bilibili Index 和 DeepL 支持聊天上下文，收发各可参考当前频道最近 0–2000 条历史。
-- 可查看、按频道清空历史，并选择是否在译文之外额外参考原文。
+- 自定义 AI、Bilibili Index 和 DeepL 支持聊天上下文，收发各可参考当前频道最近 0–2000 条历史；`0` 为禁用。
+- 可查看、按频道清空历史，并选择是否在译文之外额外参考原文。历史保存在内存中，退出游戏或卸载插件时清空。
 - 启用上下文参考可显著提升翻译准确性。
 
 ### 本地缓存

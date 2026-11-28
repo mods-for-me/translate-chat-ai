@@ -13,7 +13,9 @@ Requires one of the following:
 - [TERA Toolbox beta (tera-private-toolbox)](https://github.com/tera-private-toolbox/tera-toolbox/tree/beta) — tested on Electron **16.0.2** / Node **16.9.1**
 - [TERA Toolbox beta (mods-for-me)](https://github.com/mods-for-me/tera-toolbox)
 
-The settings window requires Toolbox **GUI mode**, Electron and `tera-mod-ui`. In CLI mode, saved settings are used. To edit without the window, stop Toolbox, edit the plugin's `config.json`, then restart.
+Toolbox GUI mode is required. CLI mode is not supported.
+
+## Preview
 
 ![Settings window](https://raw.githubusercontent.com/mods-for-me/translate-chat-ai/main/img/en.jpg)
 
@@ -21,10 +23,21 @@ The settings window requires Toolbox **GUI mode**, Electron and `tera-mod-ui`. I
 
 ## Quick Start
 
-1. Download this repository and place the directory containing `module.json` at `Toolbox/mods/translate-chat-ai`.
-2. Start Toolbox in GUI mode and enter the game. Receive and send translation are enabled by default, both using Google with English as the target language.
-3. Type `/8 translate`. Keep the source language on `auto` unless needed, then choose your receive target language, send language, and providers. For custom AI or DeepL, add the API URL and key in provider management; AI providers also need a model selected.
-4. Toggles and selections save immediately. For numeric fields, click **Apply** or press Enter. Use provider tests to verify your configuration.
+1. Start Toolbox in GUI mode and enter the game. Receive and send translation are enabled by default, both using Google with English as the target language.
+2. Type `/8 translate`. Keep the source language on `auto` unless needed, then choose your receive target language, send language, and providers.
+3. For custom AI or DeepL, add the API URL and key in provider management; AI providers also need a model selected.
+
+### Language Settings
+
+| Setting | Description |
+| :--- | :--- |
+| **Source Language** | The language of the message sender. Usually keep as `auto` (auto-detect). |
+| **Target Language** | The language you want to **receive** translations in. |
+| **Send Language** | The language you want to **send** messages in. |
+
+### Skip Translation
+
+With send translation enabled, add `#` at the end of a message to send the original text without the marker (e.g. `hello#` → `hello`).
 
 ---
 
@@ -48,17 +61,6 @@ The settings window requires Toolbox **GUI mode**, Electron and `tera-mod-ui`. I
 - Enabled by default. Cache hits reuse saved translations; old entries are evicted by least recent use.
 - Supports automatic and manual saving, keyword search, and deletion by language or keyword.
 - Default file path: `data/translation-cache.json` in the plugin root directory.
-
-### Chat and Languages
-
-- Translates ordinary channels, whispers, and private channels in both directions, with offline language detection. Messages already in the target language are skipped; translation between Simplified and Traditional Chinese is also skipped.
-- Add `#` at the end of an outgoing message to send the original text without the marker (e.g. `hello#` → `hello`).
-- Outgoing messages containing game links are sent unchanged. Incoming messages preserve their original links while visible text can be translated.
-
-### Settings and Logs
-
-- Manage languages, providers, API keys, models, context, and cache in one local window. Seven interface languages are available: English, Simplified Chinese, Traditional Chinese, German, Spanish, French, and Russian.
-- API logging is off by default. Enable it to show translation request contents, responses, and errors in the Toolbox log.
 
 ---
 
