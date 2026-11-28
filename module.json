@@ -1,7 +1,7 @@
 {
     "name": "translate-chat-ai",
     "author": "hyacinth",
-    "version": "06/14/2026",
+    "version": "11/28/2026",
     "description": "Translates incoming and outgoing messages to another language using AI models.",
     "supportUrl": "https://github.com/mods-for-me/translate-chat-ai/issues",
     "options": {

@@ -1,7 +1,8 @@
 {
     "files": {
-        "README-zh.md": "6502b179c9a2af7a7bb929439212ced29a65327c73029bb112b914e5d3f1beec",
-        "README.md": "1e3b51c037151bf47bd621ecab431fa0b35fae972a4a6fcb61f207edf02d7fb6",
+        "README-ru.md": "60cbcafc4bb0462165756410a2f88b44acef0449f4632ea4df26d9677c65c31f",
+        "README-zh.md": "a3e0b52362669273ea98f325668e1e0ef6e38450a0861bd3bf0efeab6de3b192",
+        "README.md": "2d2e7dd2fcb2915faf8b072f55a2f25c8377dd24c72d907199b9987122484a42",
         "docs/images/settings-en.png": "2587fe8c256ee60d569e1d30a864f6f3cba0ca6322ab366d657a22a621e6a3f4",
         "docs/images/settings-zh.png": "5e8d26275ed2563d81c1e7d328d83cdda3135620ec4f22be60b27a1ee972a113",
         "lib/language-detector/LICENSE": "15a78c262700061d71622488f313a99112cc11b5d26b3de3f74558ded8524431",
@@ -10,7 +11,7 @@
         "lib/language-detector/lib/eld.cjs": "761d28714d801121a31ef1c923faef5e3a2ba3f18eea31f1b687141689bf771b",
         "lib/language-detector/lib/language-detector.js": "c64b62680fc98e9f50a1c054f61fccf33b7d3e01b5adaff109e4decf772b7b9f",
         "lib/language-detector/package.json": "3cde739d40eb7cfea39119aff99b7acdf7e7d48f903ecea2d2563a94fa31a54b",
-        "module.json": "3f1cd58de3aa068e8a34da9e93babc0633868d9ccf51261457634587fe6e8a63",
+        "module.json": "842c575c5201360d6470ac1b07cd83112d0503a318770fedc9949a0e48b0b3ed",
         "package.json": "17c7960b403aa25073865faf672cdf38112d42311d7c50fecf3384904b4590f4",
         "src/command.js": "065d2b7f6dbaedaf395ba091a8a4060039bd3152905050f42902bf9473c34bce",
         "src/core/chat-hooks.js": "910dea17aeb3915fe193382a88424b007b9259e31c0520356ba153e1ab93bdbc",
